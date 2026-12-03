@@ -233,25 +233,7 @@ func IsBindKind(kind string) bool { return kind == KindBindCall || kind == KindB
 // its Fields, each once, none a secret or a credential (a summary is shown
 // wherever the connection is listed).
 func checkSummary(k ConnectionKind) error {
-	if len(k.Summary) > MaxConnectionSummary {
-		return fmt.Errorf("summary: %d fields at most", MaxConnectionSummary)
-	}
-	seen := map[string]bool{}
-	for _, key := range k.Summary {
-		i := slices.IndexFunc(k.Fields, func(f FieldSpec) bool { return f.Key == key })
-		if i < 0 {
-			return fmt.Errorf("summary: %q is none of the kind's fields", key)
-		}
-		switch k.Fields[i].Type {
-		case FieldSecret, FieldCredential, FieldCredentialList:
-			return fmt.Errorf("summary: %q is a %s: never shown in a list", key, k.Fields[i].Type)
-		}
-		if seen[key] {
-			return fmt.Errorf("summary: %q twice", key)
-		}
-		seen[key] = true
-	}
-	return nil
+	return checkSummaryKeys(k.Summary, k.Fields, MaxConnectionSummary, "the kind's fields")
 }
 
 // ValidateConnectionSchema checks a schema's structure, limits, and that every
