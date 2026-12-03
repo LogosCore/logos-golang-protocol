@@ -233,6 +233,9 @@ func TestFieldFormat(t *testing.T) {
 	if err := validateFieldSpec(FieldSpec{Key: "tz", Type: FieldString, Format: FormatTimezone}); err != nil {
 		t.Errorf("timezone format: %v", err)
 	}
+	if err := validateFieldSpec(FieldSpec{Key: "content_type", Type: FieldString, Format: FormatMediaType}); err != nil {
+		t.Errorf("media_type format: %v", err)
+	}
 	// A key over several lines is a secret.
 	if err := validateFieldSpec(FieldSpec{Key: "private_key", Type: FieldSecret, Format: FormatMultiline}); err != nil {
 		t.Errorf("multiline format on a secret: %v", err)

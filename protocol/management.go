@@ -114,6 +114,10 @@ const (
 	// (Europe/Berlin, UTC). The UI suggests them as it is typed, each with
 	// its offset now.
 	FormatTimezone = "timezone"
+	// FormatMediaType is a string: a media type as a Content-Type header
+	// says it (application/pdf, text/plain; charset=utf-8). The UI suggests
+	// common ones as it is typed, by type, name or file extension.
+	FormatMediaType = "media_type"
 )
 
 // FieldSpec describes a typed value plus its constraints and UI hints. It is
