@@ -1,10 +1,15 @@
 package protocol
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
+	"net/netip"
 	"slices"
+	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 // This file defines file distribution (docs: contracts/file-distribution/):
@@ -202,18 +207,161 @@ func checkStrategies(strategies []DistributionStrategy) (map[string]bool, error)
 }
 
 // DistributionFetchRequest is the distribution.fetch payload: the strategy
-// whose file the instance asks for. The instance is the envelope's
-// source.instance.
+// whose file the instance asks for, and who it is for. The instance is the
+// envelope's source.instance.
 type DistributionFetchRequest struct {
 	StrategyID string `json:"strategy_id"`
+	// Recipient is who the file is for, as far as the channel knows; nil
+	// when it knows nothing. Core records it with the fetch.
+	Recipient *DistributionRecipient `json:"recipient,omitempty"`
 }
 
-// Validate checks the strategy's id.
+// Validate checks the strategy's id, and the recipient's limits.
 func (r DistributionFetchRequest) Validate() error {
 	if !buildIDPattern.MatchString(r.StrategyID) {
 		return errors.New("strategy_id must be a lowercase UUIDv4")
 	}
+	if r.Recipient != nil {
+		if err := r.Recipient.Validate(); err != nil {
+			return fmt.Errorf("recipient: %w", err)
+		}
+	}
 	return nil
+}
+
+// DistributionRecipient is who a fetched file is for, as the channel knows
+// them: core records it with the fetch, for operators, and decides nothing
+// by it.
+type DistributionRecipient struct {
+	// Address is their IP address, IPv4 or IPv6; empty when the channel has
+	// none.
+	Address string `json:"address,omitempty"`
+	// Details are what else the channel knows of them, in its own structure,
+	// as a log record's Attrs are (LogRecord): nested objects stay nested,
+	// MaxLogAttrs values at most (a nested object's count, not it), each a
+	// string, or the JSON of another value, of MaxLogValueBytes at most, keys
+	// not empty, all UTF-8.
+	Details map[string]any `json:"details,omitempty"`
+}
+
+// Validate checks a recipient's address and its details' limits.
+func (r DistributionRecipient) Validate() error {
+	if r.Address != "" {
+		if _, err := netip.ParseAddr(r.Address); err != nil {
+			return errors.New("address must be an IP address")
+		}
+	}
+	n := 0
+	var walk func(obj map[string]any, path string) error
+	walk = func(obj map[string]any, path string) error {
+		for k, v := range obj {
+			p := path + k
+			switch {
+			case k == "":
+				return fmt.Errorf("details: an empty key in %q", strings.TrimSuffix(path, "."))
+			case !utf8.ValidString(k):
+				return fmt.Errorf("details: a key in %q not UTF-8", strings.TrimSuffix(path, "."))
+			}
+			if nested, ok := v.(map[string]any); ok {
+				if err := walk(nested, p+"."); err != nil {
+					return err
+				}
+				continue
+			}
+			if n++; n > MaxLogAttrs {
+				return fmt.Errorf("details: %d values at most", MaxLogAttrs)
+			}
+			if err := recipientValueProblem(v); err != "" {
+				return fmt.Errorf("details: %q: %s", p, err)
+			}
+		}
+		return nil
+	}
+	return walk(r.Details, "")
+}
+
+// recipientValueProblem says what is wrong with a detail's value; "" when
+// nothing.
+func recipientValueProblem(v any) string {
+	if s, ok := v.(string); ok {
+		switch {
+		case len(s) > MaxLogValueBytes:
+			return fmt.Sprintf("%d bytes at most", MaxLogValueBytes)
+		case !utf8.ValidString(s):
+			return "not UTF-8"
+		}
+		return ""
+	}
+	b, err := json.Marshal(v)
+	switch {
+	case err != nil:
+		return "not JSON: " + err.Error()
+	case len(b) > MaxLogValueBytes:
+		return fmt.Sprintf("its JSON is %d bytes at most", MaxLogValueBytes)
+	}
+	return ""
+}
+
+// Fit is r cut down to what Validate takes, as a module's log tail cuts its
+// records: an address that is not an IP address dropped, an empty key's
+// value dropped, strings made UTF-8 and cut to MaxLogValueBytes (on a
+// character's boundary), another value whose JSON is longer made that JSON,
+// cut, and past MaxLogAttrs values (keys taken in order at each level) the
+// rest dropped, an object left empty with them.
+func (r DistributionRecipient) Fit() DistributionRecipient {
+	out := DistributionRecipient{}
+	if a, err := netip.ParseAddr(r.Address); err == nil {
+		out.Address = a.String()
+	}
+	budget := MaxLogAttrs
+	var fit func(obj map[string]any) map[string]any
+	fit = func(obj map[string]any) map[string]any {
+		res := map[string]any{}
+		for _, k := range slices.Sorted(maps.Keys(obj)) {
+			if budget == 0 {
+				break
+			}
+			if k == "" {
+				continue
+			}
+			key := strings.ToValidUTF8(k, "\uFFFD")
+			switch v := obj[k].(type) {
+			case map[string]any:
+				if nested := fit(v); len(nested) > 0 {
+					res[key] = nested
+				}
+				continue
+			case string:
+				res[key] = cutValue(strings.ToValidUTF8(v, "\uFFFD"))
+			default:
+				if b, err := json.Marshal(v); err != nil {
+					res[key] = cutValue(fmt.Sprint(v))
+				} else if len(b) > MaxLogValueBytes {
+					res[key] = cutValue(strings.ToValidUTF8(string(b), "\uFFFD"))
+				} else {
+					res[key] = v
+				}
+			}
+			budget--
+		}
+		return res
+	}
+	if details := fit(r.Details); len(details) > 0 {
+		out.Details = details
+	}
+	return out
+}
+
+// cutValue cuts s to MaxLogValueBytes, on a character's boundary.
+func cutValue(s string) string {
+	if len(s) <= MaxLogValueBytes {
+		return s
+	}
+	cut := MaxLogValueBytes
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	return s[:cut]
 }
 
 // DistributedFile is the file a grant's link serves.

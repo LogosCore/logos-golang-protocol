@@ -2,10 +2,13 @@ package protocol
 
 import (
 	"encoding/json"
+	"fmt"
+	"maps"
 	"reflect"
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
 
 // The JSON examples of contracts/file-distribution.md, verbatim: change one
@@ -34,7 +37,17 @@ const (
   ],
   "removed": ["7c9e6679-7425-40de-944b-e07fc1f90ae7"]
 }`
-	docDistributionFetch      = `{ "strategy_id": "3b241101-e2bb-4255-8caf-4136c566a962" }`
+	docDistributionFetch = `{
+  "strategy_id": "3b241101-e2bb-4255-8caf-4136c566a962",
+  "recipient": {
+    "address": "203.0.113.7",
+    "details": {
+      "method": "GET",
+      "path": "/updates/setup.exe",
+      "headers": { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)", "Accept-Language": "en-US" }
+    }
+  }
+}`
 	docDistributionFetchReply = `{
   "file": { "name": "setup.exe", "size": 1048576, "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08", "content_type": "application/vnd.microsoft.portable-executable" },
   "url": "/api/channel/distribution/3b241101-e2bb-4255-8caf-4136c566a962/16fd2706-8baf-433b-82eb-8c7fada847da?expires=1795695000&sig=2c6e…",
@@ -107,7 +120,9 @@ func TestDistributionDocExamples(t *testing.T) {
 	}
 
 	fetch := decodeDistDoc[DistributionFetchRequest](t, "fetch", docDistributionFetch)
-	if err := fetch.Validate(); err != nil || fetch.StrategyID != s.StrategyID {
+	if err := fetch.Validate(); err != nil || fetch.StrategyID != s.StrategyID || fetch.Recipient == nil ||
+		fetch.Recipient.Address != "203.0.113.7" || len(fetch.Recipient.Details) != 3 || fetch.Recipient.Details["path"] != "/updates/setup.exe" ||
+		fetch.Recipient.Details["headers"].(map[string]any)["Accept-Language"] != "en-US" {
 		t.Fatalf("fetch: %+v, %v", fetch, err)
 	}
 	reply := decodeDistDoc[DistributionFetchReply](t, "fetch reply", docDistributionFetchReply)
@@ -242,6 +257,12 @@ func TestDistributionCallsValidate(t *testing.T) {
 	if err := (DistributionFetchRequest{}).Validate(); err == nil {
 		t.Error("a fetch of no strategy: no error")
 	}
+	if err := (DistributionFetchRequest{StrategyID: good.StrategyID}).Validate(); err != nil {
+		t.Errorf("a fetch for no one in particular: %v", err)
+	}
+	if err := (DistributionFetchRequest{StrategyID: good.StrategyID, Recipient: &DistributionRecipient{Address: "host.example"}}).Validate(); err == nil {
+		t.Error("a fetch whose recipient's address is a name: no error")
+	}
 	reply := decodeDistDoc[DistributionFetchReply](t, "fetch reply", docDistributionFetchReply)
 	badFile := func(change func(*DistributedFile)) DistributionFetchReply {
 		r := reply
@@ -259,5 +280,82 @@ func TestDistributionCallsValidate(t *testing.T) {
 		if err := r.Validate(); err == nil {
 			t.Errorf("a grant with a bad %s: no error", name)
 		}
+	}
+}
+
+func TestDistributionRecipient(t *testing.T) {
+	many := map[string]any{}
+	for i := range MaxLogAttrs - 1 {
+		many[fmt.Sprintf("k%03d", i)] = "v"
+	}
+	many["nested"] = map[string]any{"deeper": map[string]any{"last": 1.5}}
+	for _, good := range []DistributionRecipient{
+		{},
+		{Address: "203.0.113.7"},
+		{Address: "2001:db8::1"},
+		{Address: "fe80::1%eth0"},
+		{Details: map[string]any{"User-Agent": "", "uri": "/x?y=1", "n": 3.0, "ok": true, "list": []any{"a", 1.0}, "none": nil}},
+		{Details: many},
+		{Details: map[string]any{"k": strings.Repeat("é", MaxLogValueBytes/2)}},
+	} {
+		if err := good.Validate(); err != nil {
+			t.Errorf("%+v: %v", good.Details["k"] != nil, err)
+		}
+	}
+	tooMany := maps.Clone(many)
+	tooMany["zzz"] = "v"
+	long := make([]any, MaxLogValueBytes)
+	for i := range long {
+		long[i] = 1.0
+	}
+	for name, bad := range map[string]DistributionRecipient{
+		"a name for an address":     {Address: "host.example"},
+		"an address and port":       {Address: "203.0.113.7:443"},
+		"too many values":           {Details: tooMany},
+		"an empty key":              {Details: map[string]any{"": "v"}},
+		"an empty nested key":       {Details: map[string]any{"headers": map[string]any{"": "v"}}},
+		"a key not UTF-8":           {Details: map[string]any{"\xff": "v"}},
+		"a long value":              {Details: map[string]any{"k": strings.Repeat("v", MaxLogValueBytes+1)}},
+		"a long nested value":       {Details: map[string]any{"h": map[string]any{"k": strings.Repeat("v", MaxLogValueBytes+1)}}},
+		"a value not UTF-8":         {Details: map[string]any{"k": "\xff"}},
+		"a list whose JSON is long": {Details: map[string]any{"k": long}},
+		"a value not JSON":          {Details: map[string]any{"k": func() {}}},
+	} {
+		if err := bad.Validate(); err == nil {
+			t.Errorf("%s: no error", name)
+		}
+		if err := bad.Fit().Validate(); err != nil {
+			t.Errorf("%s, fitted: %v", name, err)
+		}
+	}
+
+	// Fit keeps what fits as it is, and cuts the rest.
+	fitted := DistributionRecipient{
+		Address: "2001:DB8::0:1",
+		Details: map[string]any{"ok": "v", "": "dropped", "n": 2.0, "long": strings.Repeat("é", MaxLogValueBytes), "bad": "a\xffb",
+			"headers": map[string]any{"Accept": "*/*", "": "x"}, "empty": map[string]any{"": "x"}, "list": long},
+	}.Fit()
+	d := fitted.Details
+	if fitted.Address != "2001:db8::1" || d["ok"] != "v" || d["n"] != 2.0 || d["bad"] != "a\uFFFDb" || len(d) != 6 ||
+		!reflect.DeepEqual(d["headers"], map[string]any{"Accept": "*/*"}) || d["empty"] != nil {
+		t.Fatalf("fitted: %+v", d)
+	}
+	if v := d["long"].(string); len(v) != MaxLogValueBytes || !utf8.ValidString(v) {
+		t.Fatalf("a long value cut to %d bytes, valid %v", len(v), utf8.ValidString(v))
+	}
+	if v, ok := d["list"].(string); !ok || len(v) > MaxLogValueBytes || !strings.HasPrefix(v, "[1,1,") {
+		t.Fatalf("a list with long JSON: %T", d["list"])
+	}
+	if v := (DistributionRecipient{Details: map[string]any{"k": "a" + strings.Repeat("é", MaxLogValueBytes/2)}}).Fit().Details["k"].(string); len(v) != MaxLogValueBytes-1 || !utf8.ValidString(v) {
+		t.Fatalf("cut inside a character: %d bytes, valid %v", len(v), utf8.ValidString(v))
+	}
+	// Past the limit, the values whose keys sort last go (nested ones count).
+	tooMany["aaa"] = "v"
+	f := DistributionRecipient{Details: tooMany}.Fit()
+	if err := f.Validate(); err != nil || f.Details["aaa"] != "v" || f.Details["zzz"] != nil || f.Details["k126"] != "v" || f.Details["nested"] != nil {
+		t.Fatalf("too many, fitted: %d details, %v", len(f.Details), err)
+	}
+	if f := (DistributionRecipient{Address: "nope", Details: map[string]any{"": "x"}}).Fit(); f.Address != "" || f.Details != nil {
+		t.Fatalf("nothing that fits: %+v", f)
 	}
 }
