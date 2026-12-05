@@ -238,6 +238,8 @@ func TestResultDataWire(t *testing.T) {
 			X: map[string]any{"uuid": "e4"}}}},
 		ResultProcessList: &ProcessList{Sep: `\`, Processes: []Process{{PID: 4242, Name: "explorer.exe", Path: `C:\Windows\explorer.exe`,
 			Integrity: "medium", State: ProcessSleeping, X: map[string]any{"desktop": "Default"}}}},
+		ResultTable: Table{Title: "Accounts", Columns: []TableColumn{{Key: "name", Label: "Name", Type: FieldString},
+			{Key: "size", Type: FieldBytes}}, Rows: [][]any{{"ann", uint64(1 << 20)}, {"bob", nil}}},
 	} {
 		wire, err := WireResultData(v)
 		if err != nil {
@@ -281,6 +283,11 @@ func TestResultDataWire(t *testing.T) {
 			if l, err := ReadProcessList(0, named); err != nil || len(l.Processes) != 1 || l.Processes[0].PID != 4242 ||
 				l.Processes[0].Integrity != "medium" || l.Processes[0].State != ProcessSleeping || l.Processes[0].X["desktop"] != "Default" {
 				t.Errorf("process list: %+v %v", l, err)
+			}
+		case ResultTable:
+			if tb, err := ReadTable(0, named); err != nil || tb.Title != "Accounts" || len(tb.Columns) != 2 || tb.Columns[1].Type != FieldBytes ||
+				len(tb.Rows) != 2 || tb.Rows[0][0] != "ann" || tb.Rows[1][1] != nil {
+				t.Errorf("table: %+v %v", tb, err)
 			}
 		}
 	}
@@ -416,5 +423,41 @@ func TestProcessListWire(t *testing.T) {
 		if _, err := WireResultData(ProcessList{Sep: "/", Processes: []Process{bad}}); err == nil {
 			t.Errorf("%+v went on the wire", bad)
 		}
+	}
+}
+
+// A table's numbers, as they travel: title 1, columns 2, rows 3, x 4; a
+// column's key 1, label 2, type 3 (string 1 to url 8), unit 4, x 5. A type
+// this version does not know reads by its number; one a name does not have
+// does not go on the wire.
+func TestTableWire(t *testing.T) {
+	wire, err := MarshalCBOR(map[int]any{1: "Hosts", 4: map[string]any{"q": "select"}, 2: []any{
+		map[int]any{1: "host", 2: "Host", 3: uint64(1)}, map[int]any{1: "seen", 3: uint64(7)}, map[int]any{1: "rtt", 3: uint64(3), 4: "ms"},
+		map[int]any{1: "later", 3: uint64(9), 5: map[string]any{"k": "v"}},
+	}, 3: []any{[]any{"a", int64(1793347920), 1.5, "anything"}, []any{"b"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	named, err := NamedResultData(ResultTable, wire)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tb, err := ReadTable(0, named)
+	if err != nil || tb.Title != "Hosts" || tb.X["q"] != "select" || len(tb.Columns) != 4 || len(tb.Rows) != 2 {
+		t.Fatalf("read %+v %v", tb, err)
+	}
+	c := tb.Columns
+	if c[0].Key != "host" || c[0].Label != "Host" || c[0].Type != FieldString || c[1].Type != FieldDatetime || c[2].Unit != "ms" ||
+		c[2].Type != FieldNumber || c[3].Type != "type 9" || c[3].X["k"] != "v" {
+		t.Fatalf("columns %+v", c)
+	}
+	for n, name := range []FieldType{1: FieldString, 2: FieldInt, 3: FieldNumber, 4: FieldBool, 5: FieldBytes, 6: FieldDuration,
+		7: FieldDatetime, 8: FieldURL} {
+		if n > 0 && TableColumnTypeName(uint64(n)) != name {
+			t.Errorf("type %d: %q, want %q", n, TableColumnTypeName(uint64(n)), name)
+		}
+	}
+	if _, err := WireResultData(Table{Columns: []TableColumn{{Key: "a", Type: FieldSecret}}}); err == nil {
+		t.Fatal("a secret column went on the wire")
 	}
 }

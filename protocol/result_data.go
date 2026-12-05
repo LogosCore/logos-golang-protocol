@@ -156,12 +156,61 @@ func (w volumesWire) named() Volumes {
 	return v
 }
 
+type tableWire struct {
+	Title   string            `cbor:"1,keyasint,omitempty"`
+	Columns []tableColumnWire `cbor:"2,keyasint,omitempty"`
+	Rows    [][]any           `cbor:"3,keyasint,omitempty"`
+	X       map[string]any    `cbor:"4,keyasint,omitempty"`
+}
+
+// tableColumnWire is a column as it travels: its type by number
+// (TableColumnTypes).
+type tableColumnWire struct {
+	Key   string         `cbor:"1,keyasint"`
+	Label string         `cbor:"2,keyasint,omitempty"`
+	Type  uint64         `cbor:"3,keyasint"`
+	Unit  string         `cbor:"4,keyasint,omitempty"`
+	X     map[string]any `cbor:"5,keyasint,omitempty"`
+}
+
+func (t Table) wire() (tableWire, error) {
+	w := tableWire{Title: t.Title, Rows: t.Rows, X: t.X}
+	for _, c := range t.Columns {
+		n, ok := tableColumnTypeNumber(c.Type)
+		if !ok {
+			return w, fmt.Errorf("table: column %q: type %q is not a column type", c.Key, c.Type)
+		}
+		w.Columns = append(w.Columns, tableColumnWire{Key: c.Key, Label: c.Label, Type: n, Unit: c.Unit, X: c.X})
+	}
+	return w, nil
+}
+
+func (w tableWire) named() Table {
+	t := Table{Title: w.Title, Rows: w.Rows, X: w.X}
+	for _, c := range w.Columns {
+		t.Columns = append(t.Columns, TableColumn{Key: c.Key, Label: c.Label, Type: TableColumnTypeName(c.Type), Unit: c.Unit, X: c.X})
+	}
+	return t
+}
+
 // WireResultData encodes a result part's data as it travels: a
-// FileDownload, FileUpload, FileStream, Screenshot, DirWalk, Volumes or
-// ProcessList numbered, anything else (a factory's own shape) as ResultData
-// does.
+// FileDownload, FileUpload, FileStream, Screenshot, DirWalk, Volumes,
+// ProcessList or Table numbered, anything else (a factory's own shape) as
+// ResultData does.
 func WireResultData(v any) (cbor.RawMessage, error) {
 	switch d := v.(type) {
+	case Table:
+		w, err := d.wire()
+		if err != nil {
+			return nil, err
+		}
+		v = w
+	case *Table:
+		w, err := d.wire()
+		if err != nil {
+			return nil, err
+		}
+		v = w
 	case ProcessList:
 		w, err := d.wire()
 		if err != nil {
@@ -241,6 +290,10 @@ func NamedResultData(result string, data cbor.RawMessage) (cbor.RawMessage, erro
 		if err = cborDec.Unmarshal(data, &w); err == nil {
 			named, err = w.named()
 		}
+	case ResultTable:
+		var w tableWire
+		err = cborDec.Unmarshal(data, &w)
+		named = w.named()
 	default:
 		return data, nil
 	}

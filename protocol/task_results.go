@@ -46,6 +46,10 @@ const (
 	// ResultProcessList is the host's processes (ProcessList): those the
 	// minion sees, each with what it could read of it.
 	ResultProcessList = "process_list"
+	// ResultTable is rows under columns the data names itself (Table): for
+	// data core only shows, that no other result fits. Its rows offer no
+	// actions.
+	ResultTable = "table"
 )
 
 // Actions.
@@ -460,6 +464,7 @@ var results = map[string]bool{
 	ResultVolumes:      true,
 	ResultScreenshot:   true,
 	ResultProcessList:  true,
+	ResultTable:        true,
 }
 
 // CommandAction is an action's contract: the params core gives when it runs a
