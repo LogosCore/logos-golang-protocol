@@ -193,12 +193,61 @@ func (w tableWire) named() Table {
 	return t
 }
 
+type eventSequenceWire struct {
+	Title   string          `cbor:"1,keyasint,omitempty"`
+	Types   []eventTypeWire `cbor:"2,keyasint,omitempty"`
+	Events  [][]any         `cbor:"3,keyasint,omitempty"`
+	Dropped uint64          `cbor:"4,keyasint,omitempty"`
+	X       map[string]any  `cbor:"5,keyasint,omitempty"`
+}
+
+// eventTypeWire is an event type as it travels: its fields as a table's
+// columns travel.
+type eventTypeWire struct {
+	Key    string            `cbor:"1,keyasint"`
+	Label  string            `cbor:"2,keyasint,omitempty"`
+	Fields []tableColumnWire `cbor:"3,keyasint,omitempty"`
+	X      map[string]any    `cbor:"4,keyasint,omitempty"`
+}
+
+func (s EventSequence) wire() (eventSequenceWire, error) {
+	w := eventSequenceWire{Title: s.Title, Events: s.Events, Dropped: s.Dropped, X: s.X}
+	for _, t := range s.Types {
+		cols, err := Table{Columns: t.Fields}.wire()
+		if err != nil {
+			return w, fmt.Errorf("event_sequence: type %q: %w", t.Key, err)
+		}
+		w.Types = append(w.Types, eventTypeWire{Key: t.Key, Label: t.Label, Fields: cols.Columns, X: t.X})
+	}
+	return w, nil
+}
+
+func (w eventSequenceWire) named() EventSequence {
+	s := EventSequence{Title: w.Title, Events: w.Events, Dropped: w.Dropped, X: w.X}
+	for _, t := range w.Types {
+		s.Types = append(s.Types, EventType{Key: t.Key, Label: t.Label, Fields: tableWire{Columns: t.Fields}.named().Columns, X: t.X})
+	}
+	return s
+}
+
 // WireResultData encodes a result part's data as it travels: a
 // FileDownload, FileUpload, FileStream, Screenshot, DirWalk, Volumes,
-// ProcessList or Table numbered, anything else (a factory's own shape) as
-// ResultData does.
+// ProcessList, Table or EventSequence numbered, anything else (a factory's
+// own shape) as ResultData does.
 func WireResultData(v any) (cbor.RawMessage, error) {
 	switch d := v.(type) {
+	case EventSequence:
+		w, err := d.wire()
+		if err != nil {
+			return nil, err
+		}
+		v = w
+	case *EventSequence:
+		w, err := d.wire()
+		if err != nil {
+			return nil, err
+		}
+		v = w
 	case Table:
 		w, err := d.wire()
 		if err != nil {
@@ -292,6 +341,10 @@ func NamedResultData(result string, data cbor.RawMessage) (cbor.RawMessage, erro
 		}
 	case ResultTable:
 		var w tableWire
+		err = cborDec.Unmarshal(data, &w)
+		named = w.named()
+	case ResultEventSequence:
+		var w eventSequenceWire
 		err = cborDec.Unmarshal(data, &w)
 		named = w.named()
 	default:

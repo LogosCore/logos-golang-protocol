@@ -50,6 +50,11 @@ const (
 	// data core only shows, that no other result fits. Its rows offer no
 	// actions.
 	ResultTable = "table"
+	// ResultEventSequence is things that happened on the host, each at its
+	// time, of types the data names itself (EventSequence): a monitor's
+	// events as they come, or a history's. Core keeps the events apart from
+	// the task's data; they offer no actions.
+	ResultEventSequence = "event_sequence"
 )
 
 // Actions.
@@ -456,15 +461,16 @@ func tunnelCoreParams(action string, fronts []EnumOption) []FieldSpec {
 
 // results are the results this version defines.
 var results = map[string]bool{
-	ResultDirListing:   true,
-	ResultFileDownload: true,
-	ResultFileUpload:   true,
-	ResultFileStream:   true,
-	ResultDirWalk:      true,
-	ResultVolumes:      true,
-	ResultScreenshot:   true,
-	ResultProcessList:  true,
-	ResultTable:        true,
+	ResultDirListing:    true,
+	ResultFileDownload:  true,
+	ResultFileUpload:    true,
+	ResultFileStream:    true,
+	ResultDirWalk:       true,
+	ResultVolumes:       true,
+	ResultScreenshot:    true,
+	ResultProcessList:   true,
+	ResultTable:         true,
+	ResultEventSequence: true,
 }
 
 // CommandAction is an action's contract: the params core gives when it runs a

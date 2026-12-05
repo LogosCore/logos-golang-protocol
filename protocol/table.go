@@ -125,21 +125,29 @@ func checkTableHead(t Table) error {
 	if len(t.Columns) == 0 {
 		return errors.New("the first part has the columns")
 	}
-	if len(t.Columns) > MaxTableColumns {
-		return fmt.Errorf("%d columns at most", MaxTableColumns)
+	return checkColumns(t.Columns, "column")
+}
+
+// checkColumns checks a table's columns, or an event type's fields (what
+// names one): MaxTableColumns at most, each key unique and of the pattern,
+// its label and unit MaxTableLabel bytes at most, its type a column type
+// (or one a later version adds).
+func checkColumns(cols []TableColumn, what string) error {
+	if len(cols) > MaxTableColumns {
+		return fmt.Errorf("%d %ss at most", MaxTableColumns, what)
 	}
-	seen := make(map[string]bool, len(t.Columns))
-	for i, c := range t.Columns {
+	seen := make(map[string]bool, len(cols))
+	for i, c := range cols {
 		switch {
 		case !tableColumnKey.MatchString(c.Key):
-			return fmt.Errorf("column %d: key %q is not ^[a-z][a-z0-9_]{0,62}$", i, c.Key)
+			return fmt.Errorf("%s %d: key %q is not ^[a-z][a-z0-9_]{0,62}$", what, i, c.Key)
 		case seen[c.Key]:
-			return fmt.Errorf("column %d: key %q twice", i, c.Key)
+			return fmt.Errorf("%s %d: key %q twice", what, i, c.Key)
 		case len(c.Label) > MaxTableLabel || len(c.Unit) > MaxTableLabel:
-			return fmt.Errorf("column %q: a label and a unit of %d bytes at most", c.Key, MaxTableLabel)
+			return fmt.Errorf("%s %q: a label and a unit of %d bytes at most", what, c.Key, MaxTableLabel)
 		}
 		if _, known := tableColumnTypeNumber(c.Type); !known && !unknownColumnType.MatchString(string(c.Type)) {
-			return fmt.Errorf("column %q: type %q is not a column type", c.Key, c.Type)
+			return fmt.Errorf("%s %q: type %q is not a column type", what, c.Key, c.Type)
 		}
 		seen[c.Key] = true
 	}
