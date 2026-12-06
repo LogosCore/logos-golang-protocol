@@ -115,6 +115,9 @@ const (
 	// ItemConnectionUpdate: the minion's connections changed, the whole
 	// list again (ConnectionUpdateItem; minion → core).
 	ItemConnectionUpdate = 31
+	// ItemMedia: a frame of a media stream's track (MediaItem; minion →
+	// core, media.go).
+	ItemMedia = 32
 )
 
 // itemNames are the item types' names, for people (logs, docs).
@@ -127,7 +130,7 @@ var itemNames = map[int]string{
 	ItemIdentity: "identity", ItemTunnel: "tunnel", ItemTunnelReply: "tunnel_reply", ItemTunnelData: "tunnel_data",
 	ItemTunnelAck: "tunnel_ack", ItemTunnelClose: "tunnel_close", ItemTunnelDatagram: "tunnel_datagram",
 	ItemTunnelListen: "tunnel_listen", ItemTunnelCtl: "tunnel_ctl", ItemDelegate: "delegate", ItemPacked: "packed",
-	ItemConnectionUpdate: "connection_update",
+	ItemConnectionUpdate: "connection_update", ItemMedia: "media",
 }
 
 // ItemName is an item type's name, for people: "item 42" for one it does

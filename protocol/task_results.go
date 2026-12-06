@@ -55,6 +55,10 @@ const (
 	// events as they come, or a history's. Core keeps the events apart from
 	// the task's data; they offer no actions.
 	ResultEventSequence = "event_sequence"
+	// ResultMediaStream is live audio and video from the host
+	// (MediaStream): its tracks as data, its frames as media items. Core
+	// plays it live and records it.
+	ResultMediaStream = "media_stream"
 )
 
 // Actions.
@@ -471,6 +475,7 @@ var results = map[string]bool{
 	ResultProcessList:   true,
 	ResultTable:         true,
 	ResultEventSequence: true,
+	ResultMediaStream:   true,
 }
 
 // CommandAction is an action's contract: the params core gives when it runs a
@@ -594,6 +599,11 @@ func KnownAction(id string) (CommandAction, bool) {
 func validateResultAction(c BuildCommand) error {
 	if c.Result != "" && !results[c.Result] {
 		return fmt.Errorf("result %q is not one core knows (%s)", c.Result, strings.Join(keysOf(results), ", "))
+	}
+	for _, p := range c.Params {
+		if slices.ContainsFunc(ResultCoreParams(c.Result), func(a FieldSpec) bool { return a.Key == p.Key }) {
+			return fmt.Errorf("param %q is core's: core adds it to every %s command, and a factory declares none", p.Key, c.Result)
+		}
 	}
 	if c.Action == "" {
 		return nil

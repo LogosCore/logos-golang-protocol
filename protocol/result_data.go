@@ -230,12 +230,72 @@ func (w eventSequenceWire) named() EventSequence {
 	return s
 }
 
+type mediaStreamWire struct {
+	Tracks []mediaTrackWire `cbor:"1,keyasint,omitempty"`
+	Title  string           `cbor:"2,keyasint,omitempty"`
+	X      map[string]any   `cbor:"3,keyasint,omitempty"`
+}
+
+// mediaTrackWire is a track as it travels: its kind and codec by number
+// (MediaKinds, MediaCodecs).
+type mediaTrackWire struct {
+	ID       uint64         `cbor:"1,keyasint"`
+	Kind     uint64         `cbor:"2,keyasint"`
+	Codec    uint64         `cbor:"3,keyasint"`
+	Label    string         `cbor:"4,keyasint,omitempty"`
+	Width    uint64         `cbor:"5,keyasint,omitempty"`
+	Height   uint64         `cbor:"6,keyasint,omitempty"`
+	FPS      uint64         `cbor:"7,keyasint,omitempty"`
+	Rate     uint64         `cbor:"8,keyasint,omitempty"`
+	Channels uint64         `cbor:"9,keyasint,omitempty"`
+	X        map[string]any `cbor:"10,keyasint,omitempty"`
+}
+
+func (s MediaStream) wire() (mediaStreamWire, error) {
+	w := mediaStreamWire{Title: s.Title, X: s.X}
+	for _, t := range s.Tracks {
+		kind, ok := mediaNumber(MediaKinds, t.Kind)
+		if !ok {
+			return w, fmt.Errorf("media_stream: track %d: kind %q is not audio or video", t.ID, t.Kind)
+		}
+		codec, ok := mediaNumber(MediaCodecs, t.Codec)
+		if !ok {
+			return w, fmt.Errorf("media_stream: track %d: codec %q is not one core knows", t.ID, t.Codec)
+		}
+		w.Tracks = append(w.Tracks, mediaTrackWire{ID: t.ID, Kind: kind, Codec: codec, Label: t.Label, Width: t.Width, Height: t.Height,
+			FPS: t.FPS, Rate: t.Rate, Channels: t.Channels, X: t.X})
+	}
+	return w, nil
+}
+
+func (w mediaStreamWire) named() MediaStream {
+	s := MediaStream{Title: w.Title, X: w.X}
+	for _, t := range w.Tracks {
+		s.Tracks = append(s.Tracks, MediaTrack{ID: t.ID, Kind: mediaName(MediaKinds, t.Kind, "kind"),
+			Codec: mediaName(MediaCodecs, t.Codec, "codec"), Label: t.Label, Width: t.Width, Height: t.Height, FPS: t.FPS,
+			Rate: t.Rate, Channels: t.Channels, X: t.X})
+	}
+	return s
+}
+
 // WireResultData encodes a result part's data as it travels: a
 // FileDownload, FileUpload, FileStream, Screenshot, DirWalk, Volumes,
-// ProcessList, Table or EventSequence numbered, anything else (a factory's
+// ProcessList, Table, EventSequence or MediaStream numbered, anything else (a factory's
 // own shape) as ResultData does.
 func WireResultData(v any) (cbor.RawMessage, error) {
 	switch d := v.(type) {
+	case MediaStream:
+		w, err := d.wire()
+		if err != nil {
+			return nil, err
+		}
+		v = w
+	case *MediaStream:
+		w, err := d.wire()
+		if err != nil {
+			return nil, err
+		}
+		v = w
 	case EventSequence:
 		w, err := d.wire()
 		if err != nil {
@@ -345,6 +405,10 @@ func NamedResultData(result string, data cbor.RawMessage) (cbor.RawMessage, erro
 		named = w.named()
 	case ResultEventSequence:
 		var w eventSequenceWire
+		err = cborDec.Unmarshal(data, &w)
+		named = w.named()
+	case ResultMediaStream:
+		var w mediaStreamWire
 		err = cborDec.Unmarshal(data, &w)
 		named = w.named()
 	default:

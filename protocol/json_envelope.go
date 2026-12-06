@@ -132,6 +132,7 @@ var itemTypes = map[int]reflect.Type{
 	ItemTunnelDatagram: reflect.TypeFor[TunnelDatagramItem](), ItemTunnelListen: reflect.TypeFor[TunnelListenItem](),
 	ItemTunnelCtl: reflect.TypeFor[TunnelCtlItem](), ItemDelegate: reflect.TypeFor[DelegateItem](),
 	ItemPacked: reflect.TypeFor[PackedItem](), ItemConnectionUpdate: reflect.TypeFor[ConnectionUpdateItem](),
+	ItemMedia: reflect.TypeFor[MediaItem](),
 }
 
 // A shape is what the protocol's types say of a value: how the JSON
