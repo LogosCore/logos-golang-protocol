@@ -34,6 +34,12 @@ const MaxCommandNumber = 1<<16 - 1
 // schema under.
 const RegisterFieldBuild = "build"
 
+// RegisterFieldDev is the module.register key (true) a factory registers a
+// development instance with: core offers it the builds pinned to it alone,
+// never one any instance may take, and runs on it the factory commands and
+// composite commands of those builds' sessions alone.
+const RegisterFieldDev = "dev"
+
 // Build schema limits.
 const (
 	MaxBuildTargets         = 32
