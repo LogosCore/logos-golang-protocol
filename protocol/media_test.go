@@ -113,9 +113,24 @@ func TestMediaItem(t *testing.T) {
 		t.Fatal(err)
 	}
 	for name, m := range map[string]MediaItem{
-		"no task":       {Task: id[:4], Payload: []byte{1}},
-		"no payload":    {Task: id},
-		"a payload big": {Task: id, Payload: make([]byte, MaxMediaPayload+1)},
+		"a part":        {Task: id, Payload: []byte{1, 2}, Offset: 3, Size: 5, Key: true},
+		"a first part":  {Task: id, Payload: []byte{1}, Size: MaxMediaPayload, Dropped: 2},
+		"a count alone": {Task: id, Track: 1, TS: 9, Dropped: 3},
+	} {
+		if err := m.Validate(); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	for name, m := range map[string]MediaItem{
+		"no task":            {Task: id[:4], Payload: []byte{1}},
+		"no payload":         {Task: id},
+		"a payload big":      {Task: id, Payload: make([]byte, MaxMediaPayload+1)},
+		"whole at an offset": {Task: id, Payload: []byte{1}, Offset: 1},
+		"a count keyed":      {Task: id, Dropped: 1, Key: true},
+		"a count in parts":   {Task: id, Dropped: 1, Size: 2},
+		"a part whole":       {Task: id, Payload: []byte{1, 2}, Size: 2},
+		"a part past":        {Task: id, Payload: []byte{1, 2}, Offset: 4, Size: 5},
+		"a frame big":        {Task: id, Payload: []byte{1}, Size: MaxMediaPayload + 1},
 	} {
 		if err := m.Validate(); err == nil {
 			t.Errorf("%s: taken", name)

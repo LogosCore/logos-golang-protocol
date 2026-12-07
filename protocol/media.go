@@ -81,7 +81,7 @@ const (
 	MaxMediaTracks = 8
 	// MaxMediaSide bounds a video's width and height.
 	MaxMediaSide = 8192
-	// MaxMediaPayload bounds a frame: one item, within a message.
+	// MaxMediaPayload bounds a frame, whole or in parts.
 	MaxMediaPayload = 4 << 20
 )
 
@@ -182,7 +182,9 @@ func (s *MediaStream) Track(id uint64) *MediaTrack {
 }
 
 // MediaItem is a frame of a media stream's track (minion → core,
-// ItemMedia): sent once, never acked or sent again.
+// ItemMedia), a part of one (Size set: a frame past the message's room
+// goes in parts), or a count of dropped frames alone (no payload): sent
+// once, never acked or sent again.
 type MediaItem struct {
 	T    int    `cbor:"0,keyasint"`
 	Task []byte `cbor:"1,keyasint"`
@@ -193,21 +195,46 @@ type MediaItem struct {
 	TS uint64 `cbor:"3,keyasint"`
 	// Key: it decodes without the frames before it.
 	Key bool `cbor:"4,keyasint,omitempty"`
-	// Payload is the frame, in its track's codec.
+	// Payload is the frame, or a part's run of its bytes, in its track's
+	// codec; empty for a count alone.
 	Payload []byte `cbor:"5,keyasint"`
 	// Dropped counts the track's frames the minion dropped before this one.
 	Dropped uint64 `cbor:"6,keyasint,omitempty"`
+	// Offset is where a part's payload goes in its frame.
+	Offset uint64 `cbor:"7,keyasint,omitempty"`
+	// Size is a frame in parts' whole size, on each of its parts; 0 for a
+	// frame whole in this item.
+	Size uint64 `cbor:"8,keyasint,omitempty"`
 }
 
-// Validate checks the task, the payload (1 byte to MaxMediaPayload).
+// Whole: the item is a frame whole, not a part or a count alone.
+func (m MediaItem) Whole() bool { return m.Size == 0 && len(m.Payload) > 0 }
+
+// Validate checks the task and the payload: a frame whole (1 byte to
+// MaxMediaPayload, no offset), a part (1 byte at least, within its size,
+// which is MaxMediaPayload at most and more than the part), or a count
+// alone (no payload, offset, size or key; dropped 1 at least).
 func (m MediaItem) Validate() error {
 	switch {
 	case len(m.Task) != 16:
 		return errors.New("media: task is 16 bytes")
 	case len(m.Payload) == 0:
-		return errors.New("media: a frame has a payload")
-	case len(m.Payload) > MaxMediaPayload:
-		return fmt.Errorf("media: a payload of %d bytes is over %d", len(m.Payload), MaxMediaPayload)
+		if m.Dropped == 0 || m.Offset != 0 || m.Size != 0 || m.Key {
+			return errors.New("media: an item with no payload carries dropped alone")
+		}
+	case m.Size == 0:
+		if m.Offset != 0 {
+			return errors.New("media: a frame whole has no offset")
+		}
+		if len(m.Payload) > MaxMediaPayload {
+			return fmt.Errorf("media: a payload of %d bytes is over %d", len(m.Payload), MaxMediaPayload)
+		}
+	case m.Size > MaxMediaPayload:
+		return fmt.Errorf("media: a frame of %d bytes is over %d", m.Size, MaxMediaPayload)
+	case uint64(len(m.Payload)) >= m.Size:
+		return errors.New("media: a part is less than its frame")
+	case m.Offset > m.Size-uint64(len(m.Payload)):
+		return fmt.Errorf("media: a part of %d bytes at %d is past its frame's %d", len(m.Payload), m.Offset, m.Size)
 	}
 	return nil
 }
