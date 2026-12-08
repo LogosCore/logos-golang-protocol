@@ -818,23 +818,33 @@ func (p PollItem) Validate() error {
 // result's), nil for none or an item that carries none: what core echoes
 // on an err about it.
 func ItemCtx(item cbor.RawMessage) []byte {
-	var key int
+	// Only the ctx key is read: the rest of the item (a chunk's data) is
+	// skipped, not decoded or copied.
+	var ctx []byte
+	var err error
 	switch ItemType(item) {
 	case ItemChunk:
-		key = 8
+		var c struct {
+			Ctx []byte `cbor:"8,keyasint"`
+		}
+		err = cborDec.Unmarshal(item, &c)
+		ctx = c.Ctx
 	case ItemAck:
-		key = 5
+		var c struct {
+			Ctx []byte `cbor:"5,keyasint"`
+		}
+		err = cborDec.Unmarshal(item, &c)
+		ctx = c.Ctx
 	case ItemResult:
-		key = 10
+		var c struct {
+			Ctx []byte `cbor:"10,keyasint"`
+		}
+		err = cborDec.Unmarshal(item, &c)
+		ctx = c.Ctx
 	default:
 		return nil
 	}
-	var m map[int]cbor.RawMessage
-	if cborDec.Unmarshal(item, &m) != nil {
-		return nil
-	}
-	var ctx []byte
-	if raw, ok := m[key]; !ok || cborDec.Unmarshal(raw, &ctx) != nil || len(ctx) > MaxTransferCtx {
+	if err != nil || len(ctx) > MaxTransferCtx {
 		return nil
 	}
 	return ctx
@@ -848,6 +858,23 @@ var (
 	cborDec cbor.DecMode
 )
 
+// onlyFalseTrueNull refuses every simple value but false, true and null
+// (20, 21, 22): undefined (23) and the unassigned ones are not in the
+// formats' subset. 24 to 31 are not well-formed, refused anyway.
+var onlyFalseTrueNull = func() *cbor.SimpleValueRegistry {
+	var refuse []func(*cbor.SimpleValueRegistry) error
+	for v := range 256 {
+		if v < 20 || v == 23 || v >= 32 {
+			refuse = append(refuse, cbor.WithRejectedSimpleValue(cbor.SimpleValue(v)))
+		}
+	}
+	r, err := cbor.NewSimpleValueRegistryFromDefaults(refuse...)
+	if err != nil {
+		panic(err)
+	}
+	return r
+}()
+
 func init() {
 	var err error
 	// Preferred serialization: the shortest form of every integer, float
@@ -859,8 +886,10 @@ func init() {
 		panic(err)
 	}
 	// The subset both sides accept: keys once each, definite lengths, no
-	// tags, and limits checked before a length is trusted.
+	// tags, no simple values but false, true and null, and limits checked
+	// before a length is trusted.
 	if cborDec, err = (cbor.DecOptions{
+		SimpleValues:     onlyFalseTrueNull,
 		DupMapKey:        cbor.DupMapKeyEnforcedAPF,
 		IndefLength:      cbor.IndefLengthForbidden,
 		TagsMd:           cbor.TagsForbidden,

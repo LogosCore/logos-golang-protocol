@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"slices"
+	"sync"
 
 	"github.com/fxamacker/cbor/v2"
 )
@@ -81,18 +82,20 @@ func PackIn(env MessageEnvelope, item cbor.RawMessage) (out cbor.RawMessage, pac
 	if len(written) < PackMinSize {
 		return item, false, nil
 	}
-	var buf bytes.Buffer
-	w, err := flate.NewWriter(&buf, flate.DefaultCompression)
-	if err != nil {
-		return nil, false, err
+	// Packing pays when the packed item, as env writes it, is at most
+	// most bytes. It is larger than the deflated data (its head; base64 in
+	// JSON), so deflating stops once the data alone is past that: an item
+	// that does not shrink is not deflated to its end.
+	most := len(written) - len(written)/PackMinSaving
+	budget := most
+	if env.Name() == EnvelopeJSON {
+		budget = most * 3 / 4
 	}
-	if _, err := w.Write(written); err != nil {
-		return nil, false, err
+	data, ok, err := deflateWithin(written, budget)
+	if err != nil || !ok {
+		return item, false, err
 	}
-	if err := w.Close(); err != nil {
-		return nil, false, err
-	}
-	p, err := MarshalCBOR(PackedItem{T: ItemPacked, Alg: PackDeflate, Data: buf.Bytes()})
+	p, err := MarshalCBOR(PackedItem{T: ItemPacked, Alg: PackDeflate, Data: data})
 	if err != nil {
 		return nil, false, err
 	}
@@ -100,10 +103,89 @@ func PackIn(env MessageEnvelope, item cbor.RawMessage) (out cbor.RawMessage, pac
 	if err != nil {
 		return nil, false, err
 	}
-	if len(pw) > len(written)-len(written)/PackMinSaving {
+	if len(pw) > most {
 		return item, false, nil
 	}
 	return p, true, nil
+}
+
+// Deflate writers and readers are pooled: a writer holds about a MiB of
+// tables, which a new one would allocate for every item. A reset writer
+// writes what a new one at the same level writes.
+var (
+	flateWriters = sync.Pool{New: func() any {
+		w, err := flate.NewWriter(io.Discard, flate.DefaultCompression)
+		if err != nil {
+			panic(err)
+		}
+		return w
+	}}
+	flateReaders sync.Pool
+)
+
+// errNoGain stops a deflate that went past what would pay.
+var errNoGain = errors.New("deflated past the budget")
+
+// budgetWriter is a buffer that refuses to grow past most bytes.
+type budgetWriter struct {
+	buf  []byte
+	most int
+}
+
+func (b *budgetWriter) Write(p []byte) (int, error) {
+	if len(b.buf)+len(p) > b.most {
+		return 0, errNoGain
+	}
+	b.buf = append(b.buf, p...)
+	return len(p), nil
+}
+
+// deflateWithin is b deflated (raw DEFLATE, flate.DefaultCompression), or
+// false once the deflated bytes pass most.
+func deflateWithin(b []byte, most int) ([]byte, bool, error) {
+	w := flateWriters.Get().(*flate.Writer)
+	defer flateWriters.Put(w)
+	out := &budgetWriter{buf: make([]byte, 0, min(len(b)/2+64, most)), most: most}
+	w.Reset(out)
+	_, err := w.Write(b)
+	if err == nil {
+		err = w.Close()
+	}
+	// Let go of out before the writer goes back to the pool.
+	w.Reset(io.Discard)
+	switch {
+	case errors.Is(err, errNoGain):
+		return nil, false, nil
+	case err != nil:
+		return nil, false, err
+	}
+	return out.buf, true, nil
+}
+
+// inflate is data inflated, room bytes at most: more is ErrPackedTooLarge.
+func inflate(data []byte, room int) ([]byte, error) {
+	src := bytes.NewReader(data)
+	var r io.ReadCloser
+	if pooled, ok := flateReaders.Get().(io.ReadCloser); ok {
+		if err := pooled.(flate.Resetter).Reset(src, nil); err == nil {
+			r = pooled
+		}
+	}
+	if r == nil {
+		r = flate.NewReader(src)
+	}
+	defer func() {
+		_ = r.(flate.Resetter).Reset(bytes.NewReader(nil), nil)
+		flateReaders.Put(r)
+	}()
+	written, err := io.ReadAll(io.LimitReader(r, int64(max(room, 0))+1))
+	switch {
+	case err != nil:
+		return nil, fmt.Errorf("%w: %v", ErrPackedBad, err)
+	case len(written) > room:
+		return nil, ErrPackedTooLarge
+	}
+	return written, nil
 }
 
 // Unpack is the item a packed item holds, inflated into room bytes at most
@@ -125,14 +207,9 @@ func UnpackIn(env MessageEnvelope, raw cbor.RawMessage, room int) (cbor.RawMessa
 	if p.Alg != PackDeflate {
 		return nil, fmt.Errorf("%w: alg %d", ErrPackedBad, p.Alg)
 	}
-	r := flate.NewReader(bytes.NewReader(p.Data))
-	defer func() { _ = r.Close() }()
-	written, err := io.ReadAll(io.LimitReader(r, int64(max(room, 0))+1))
-	switch {
-	case err != nil:
-		return nil, fmt.Errorf("%w: %v", ErrPackedBad, err)
-	case len(written) > room:
-		return nil, ErrPackedTooLarge
+	written, err := inflate(p.Data, room)
+	if err != nil {
+		return nil, err
 	}
 	inner, err := env.ReadItem(written)
 	if err != nil {
@@ -183,11 +260,22 @@ func UnpackItems(items []cbor.RawMessage) {
 // UnpackItemsIn is UnpackItems for a message env wrote (UnpackRoomIn and
 // UnpackIn say why one stays packed).
 func UnpackItemsIn(env MessageEnvelope, items []cbor.RawMessage) {
+	UnpackItemsRoomsIn(env, items)
+}
+
+// UnpackItemsRoomsIn is UnpackItemsIn, and the room each item had: what
+// UnpackRoomIn says of it, counted once for the whole message. A receiver
+// answering the packed items that stayed (UnpackIn again with their room)
+// so does not count the items before each again: under JSON each count is
+// the item written as JSON. Nil when no item is packed.
+func UnpackItemsRoomsIn(env MessageEnvelope, items []cbor.RawMessage) []int {
 	if !slices.ContainsFunc(items, func(it cbor.RawMessage) bool { return ItemType(it) == ItemPacked }) {
-		return
+		return nil
 	}
+	rooms := make([]int, len(items))
 	room := MaxMinionMessageSize
 	for i, raw := range items {
+		rooms[i] = room
 		if ItemType(raw) == ItemPacked {
 			if inner, err := UnpackIn(env, raw, room); err == nil {
 				items[i] = inner
@@ -195,4 +283,5 @@ func UnpackItemsIn(env MessageEnvelope, items []cbor.RawMessage) {
 		}
 		room -= writtenSize(env, items[i])
 	}
+	return rooms
 }

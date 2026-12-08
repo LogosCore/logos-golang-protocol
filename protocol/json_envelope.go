@@ -64,8 +64,9 @@ var CBOREnvelope MessageEnvelope = cborEnvelope{}
 //     padded). Where they leave the value open (an x, a result's data, a
 //     task's args) it is {"$b": "<base64>"}, a name "$b" alone being
 //     reserved there; and there an object whose names are all decimal
-//     numbers is a map with numbered keys. A reader takes {"$b": ...}
-//     wherever bytes go.
+//     numbers is a map with numbered keys, unless it is below a map with
+//     text keys (an x), where every object has text keys. A reader takes
+//     {"$b": ...} wherever bytes go.
 //   - An integer is a number without fraction or exponent, within
 //     ±(2⁵³ − 1); a float a finite number with one.
 //
@@ -140,16 +141,17 @@ var itemTypes = map[int]reflect.Type{
 type shapeKind int
 
 const (
-	shapeOpen   shapeKind = iota // no type: an any, a cbor.RawMessage
-	shapeBytes                   // []byte
-	shapeText                    // string
-	shapeScalar                  // a bool or an integer
-	shapeFloat                   // a float
-	shapeStruct                  // a struct, by its cbor tags
-	shapeMap                     // a map: Elem by key
-	shapeList                    // a slice: Elem each
-	shapeItems                   // a message's items
-	shapeItem                    // an item, by its type
+	shapeOpen     shapeKind = iota // no type: an any, a cbor.RawMessage
+	shapeOpenText                  // no type, below a map with text keys
+	shapeBytes                     // []byte
+	shapeText                      // string
+	shapeScalar                    // a bool or an integer
+	shapeFloat                     // a float
+	shapeStruct                    // a struct, by its cbor tags
+	shapeMap                       // a map: Elem by key
+	shapeList                      // a slice: Elem each
+	shapeItems                     // a message's items
+	shapeItem                      // an item, by its type
 )
 
 type shape struct {
@@ -162,10 +164,14 @@ type shape struct {
 }
 
 var (
-	openShape  = &shape{kind: shapeOpen}
-	shapeMu    sync.Mutex
-	shapeCache = map[reflect.Type]*shape{}
-	rawType    = reflect.TypeFor[cbor.RawMessage]()
+	openShape = &shape{kind: shapeOpen}
+	// openTextShape is an open value below a map with text keys (an x, a
+	// factory's own data): an object there has text keys whatever its
+	// names, as a factory's own maps have.
+	openTextShape = &shape{kind: shapeOpenText}
+	shapeMu       sync.Mutex
+	shapeCache    = map[reflect.Type]*shape{}
+	rawType       = reflect.TypeFor[cbor.RawMessage]()
 )
 
 func messageShape() *shape { return shapeOf(reflect.TypeFor[CoreMessage]()) }
@@ -208,7 +214,12 @@ func shapeOfLocked(t reflect.Type) *shape {
 		return &shape{kind: shapeScalar}
 	case t.Kind() == reflect.Map:
 		k := t.Key().Kind()
-		return &shape{kind: shapeMap, intKeys: k >= reflect.Int && k <= reflect.Uint64, elem: shapeOfLocked(t.Elem())}
+		intKeys := k >= reflect.Int && k <= reflect.Uint64
+		elem := shapeOfLocked(t.Elem())
+		if !intKeys && elem == openShape {
+			elem = openTextShape
+		}
+		return &shape{kind: shapeMap, intKeys: intKeys, elem: elem}
 	case t.Kind() == reflect.Struct:
 		s := &shape{kind: shapeStruct, fields: map[any]*shape{}, intKeys: true}
 		shapeCache[t] = s
@@ -234,6 +245,31 @@ func shapeOfLocked(t reflect.Type) *shape {
 			s.fields[name] = shapeOfLocked(f.Type)
 		}
 		return s
+	}
+	return openShape
+}
+
+// child is the shape of the value under key in an object of shape s whose
+// keys are numbers (numbered) or text. An open object with text keys, and
+// anything below one, holds open values with text keys: below a map with
+// text keys, a factory's own, there are no numbered maps.
+func (s *shape) child(key any, numbered bool) *shape {
+	switch {
+	case s.kind == shapeOpenText, s.kind == shapeOpen && !numbered:
+		return openTextShape
+	}
+	return s.field(key)
+}
+
+// elemShape is the shape of an array's elements in a place of shape s.
+func (s *shape) elemShape() *shape {
+	switch s.kind {
+	case shapeList:
+		return s.elem
+	case shapeItems:
+		return &shape{kind: shapeItem}
+	case shapeOpenText:
+		return openTextShape
 	}
 	return openShape
 }
@@ -266,8 +302,9 @@ var (
 var jsonTreeDec = func() cbor.DecMode {
 	d, err := cbor.DecOptions{
 		DupMapKey: cbor.DupMapKeyEnforcedAPF, IndefLength: cbor.IndefLengthForbidden, TagsMd: cbor.TagsForbidden,
-		MaxNestedLevels: maxMinionNesting, MaxArrayElements: MaxMinionNestedElements, MaxMapPairs: MaxMinionNestedElements,
-		UTF8: cbor.UTF8RejectInvalid, DefaultMapType: reflect.TypeFor[map[any]any](),
+		SimpleValues: onlyFalseTrueNull, MaxNestedLevels: maxMinionNesting, MaxArrayElements: MaxMinionNestedElements,
+		MaxMapPairs: MaxMinionNestedElements,
+		UTF8:        cbor.UTF8RejectInvalid, DefaultMapType: reflect.TypeFor[map[any]any](),
 	}.DecMode()
 	if err != nil {
 		panic(err)
@@ -327,13 +364,7 @@ func appendJSON(out []byte, v any, s *shape) ([]byte, error) {
 		out = append(out, `{"$b":`...)
 		return append(appendBase64(out, v), '}'), nil
 	case []any:
-		elem := openShape
-		switch s.kind {
-		case shapeList:
-			elem = s.elem
-		case shapeItems:
-			elem = &shape{kind: shapeItem}
-		}
+		elem := s.elemShape()
 		out = append(out, '[')
 		for i, e := range v {
 			if i > 0 {
@@ -370,7 +401,7 @@ func appendJSON(out []byte, v any, s *shape) ([]byte, error) {
 				out = appendJSONString(out, k.(string))
 			}
 			out = append(out, ':')
-			if out, err = appendJSON(out, v[k], s.field(k)); err != nil {
+			if out, err = appendJSON(out, v[k], s.child(k, numbered)); err != nil {
 				return nil, err
 			}
 		}
@@ -553,13 +584,7 @@ func appendCBOR(out []byte, v any, s *shape) ([]byte, error) {
 		}
 		return append(cborHead(out, 3, uint64(len(v))), v...), nil
 	case []any:
-		elem := openShape
-		switch s.kind {
-		case shapeList:
-			elem = s.elem
-		case shapeItems:
-			elem = &shape{kind: shapeItem}
-		}
+		elem := s.elemShape()
 		out = cborHead(out, 4, uint64(len(v)))
 		for _, e := range v {
 			var err error
@@ -593,8 +618,8 @@ func appendCBORObject(out []byte, o *jsonObject, s *shape) ([]byte, error) {
 		}
 	}
 	// An open object whose names all are numbers in decimal is a map with
-	// numbered keys.
-	allNumbers := len(o.names) > 0
+	// numbered keys, unless it is below a map with text keys.
+	allNumbers := len(o.names) > 0 && s.kind != shapeOpenText
 	for _, n := range o.names {
 		allNumbers = allNumbers && isDecimalName(n)
 	}
@@ -622,8 +647,9 @@ func appendCBORObject(out []byte, o *jsonObject, s *shape) ([]byte, error) {
 		case string:
 			out = append(cborHead(out, 3, uint64(len(k))), k...)
 		}
+		_, numbered := key.(uint64)
 		var err error
-		if out, err = appendCBOR(out, o.vals[i], s.field(key)); err != nil {
+		if out, err = appendCBOR(out, o.vals[i], s.child(key, numbered)); err != nil {
 			return nil, err
 		}
 	}
