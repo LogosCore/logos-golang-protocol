@@ -19,6 +19,15 @@ const (
 	HeaderPeerAddress = "Logos-Peer-Address"
 	// HeaderTraceParent is W3C Trace Context's header.
 	HeaderTraceParent = "Traceparent"
+	// HeaderLinkSecret is the secret core gave the instance in its latest
+	// module.register reply (link_secret), sent with every request a module
+	// makes to core's module endpoints beside the header naming its
+	// instance: the sync call, a connection socket's and the control link's
+	// handshakes (HeaderChannelInstance), a factory link's
+	// (HeaderFactoryInstance). Core takes none whose secret is not the
+	// instance's: an instance id names a module, the secret proves it is
+	// that module (docs: contracts/module-lifecycle, The link secret).
+	HeaderLinkSecret = "Logos-Link-Secret"
 )
 
 // InboundMinionMessage is one minion message a channel relays to core.
