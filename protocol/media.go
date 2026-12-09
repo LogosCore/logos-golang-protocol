@@ -205,16 +205,67 @@ type MediaItem struct {
 	// Size is a frame in parts' whole size, on each of its parts; 0 for a
 	// frame whole in this item.
 	Size uint64 `cbor:"8,keyasint,omitempty"`
+	// More are the track's next frames, whole, after the item's own (a
+	// frame whole): several in one item, a frame's overhead a few bytes
+	// rather than an item's (an audio track's small frames).
+	More []MediaFrame `cbor:"9,keyasint,omitempty"`
 }
+
+// MediaFrame is one of a media item's further frames (MediaItem.More).
+type MediaFrame struct {
+	// Delta is its time, in milliseconds after the frame before it.
+	Delta uint64 `cbor:"1,keyasint,omitempty"`
+	// Key: it decodes without the frames before it.
+	Key bool `cbor:"2,keyasint,omitempty"`
+	// Payload is the frame, whole.
+	Payload []byte `cbor:"3,keyasint"`
+}
+
+// MaxMediaFrames bounds a media item's frames, its own and More's.
+const MaxMediaFrames = 256
 
 // Whole: the item is a frame whole, not a part or a count alone.
 func (m MediaItem) Whole() bool { return m.Size == 0 && len(m.Payload) > 0 }
 
+// Frames are the item's frames, one item each: its own (with its dropped
+// count), then More's, each at its time (the one before's plus its
+// delta). A part or a count alone is itself.
+func (m MediaItem) Frames() []MediaItem {
+	if len(m.More) == 0 {
+		return []MediaItem{m}
+	}
+	first := m
+	first.More = nil
+	out := make([]MediaItem, 0, 1+len(m.More))
+	out = append(out, first)
+	ts := m.TS
+	for _, f := range m.More {
+		ts += f.Delta
+		out = append(out, MediaItem{T: m.T, Task: m.Task, Track: m.Track, TS: ts, Key: f.Key, Payload: f.Payload})
+	}
+	return out
+}
+
 // Validate checks the task and the payload: a frame whole (1 byte to
 // MaxMediaPayload, no offset), a part (1 byte at least, within its size,
 // which is MaxMediaPayload at most and more than the part), or a count
-// alone (no payload, offset, size or key; dropped 1 at least).
+// alone (no payload, offset, size or key; dropped 1 at least). More, only
+// beside a frame whole, holds frames whole too (1 byte to MaxMediaPayload
+// each), MaxMediaFrames with the item's own at most.
 func (m MediaItem) Validate() error {
+	if len(m.More) > 0 {
+		if !m.Whole() {
+			return errors.New("media: more frames go beside a frame whole")
+		}
+		if len(m.More)+1 > MaxMediaFrames {
+			return fmt.Errorf("media: %d frames at most in an item", MaxMediaFrames)
+		}
+		for _, f := range m.More {
+			if len(f.Payload) == 0 || len(f.Payload) > MaxMediaPayload {
+				return fmt.Errorf("media: a frame is 1 to %d bytes", MaxMediaPayload)
+			}
+		}
+	}
 	switch {
 	case len(m.Task) != 16:
 		return errors.New("media: task is 16 bytes")

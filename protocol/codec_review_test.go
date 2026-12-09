@@ -5,6 +5,7 @@ import (
 	"compress/flate"
 	"crypto/rand"
 	"errors"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -158,8 +159,18 @@ func TestJSONEnvelopeDecimalNamesBelowText(t *testing.T) {
 	r := mustCBOR(t, ResultItem{T: ItemResult, Task: NewMessageID(), Done: true, Data: data})
 	js, _ = JSONEnvelope.WriteItem(r)
 	back, err = JSONEnvelope.ReadItem(js)
-	if err != nil || !bytes.Equal(back, r) {
+	// Compared as values: a map's keys go in no set order (cbor.SortNone),
+	// and the JSON's read back in its own.
+	var want, have ResultItem
+	var wantData, haveData any
+	if err != nil || UnmarshalCBOR(r, &want) != nil || UnmarshalCBOR(back, &have) != nil ||
+		UnmarshalCBOR(want.Data, &wantData) != nil || UnmarshalCBOR(have.Data, &haveData) != nil ||
+		!reflect.DeepEqual(haveData, wantData) {
 		t.Fatalf("result data %s read back %v", js, err)
+	}
+	want.Data, have.Data = nil, nil
+	if !reflect.DeepEqual(have, want) {
+		t.Fatalf("result %+v read back %+v", have, want)
 	}
 	// Where the protocol numbers (a result's data at its top), decimal
 	// names are numbered keys still.
