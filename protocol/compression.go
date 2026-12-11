@@ -91,11 +91,13 @@ func PackIn(env MessageEnvelope, item cbor.RawMessage) (out cbor.RawMessage, pac
 	if env.Name() == EnvelopeJSON {
 		budget = most * 3 / 4
 	}
-	data, ok, err := deflateWithin(written, budget)
+	outBuf := getBudgetWriter(min(len(written)/2+64, budget), budget)
+	defer putBudgetWriter(outBuf)
+	ok, err := deflateInto(outBuf, written)
 	if err != nil || !ok {
 		return item, false, err
 	}
-	p, err := MarshalCBOR(PackedItem{T: ItemPacked, Alg: PackDeflate, Data: data})
+	p, err := MarshalCBOR(PackedItem{T: ItemPacked, Alg: PackDeflate, Data: outBuf.buf})
 	if err != nil {
 		return nil, false, err
 	}
@@ -121,7 +123,24 @@ var (
 		return w
 	}}
 	flateReaders sync.Pool
+	budgetBufs   sync.Pool
 )
+
+func getBudgetWriter(hint, most int) *budgetWriter {
+	if pooled, ok := budgetBufs.Get().(*budgetWriter); ok {
+		pooled.buf = pooled.buf[:0]
+		pooled.most = most
+		return pooled
+	}
+	return &budgetWriter{buf: make([]byte, 0, hint), most: most}
+}
+
+func putBudgetWriter(b *budgetWriter) {
+	if cap(b.buf) <= MaxMinionMessageSize {
+		b.buf = b.buf[:0]
+		budgetBufs.Put(b)
+	}
+}
 
 // errNoGain stops a deflate that went past what would pay.
 var errNoGain = errors.New("deflated past the budget")
@@ -140,12 +159,11 @@ func (b *budgetWriter) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-// deflateWithin is b deflated (raw DEFLATE, flate.DefaultCompression), or
-// false once the deflated bytes pass most.
-func deflateWithin(b []byte, most int) ([]byte, bool, error) {
+// deflateInto writes b deflated (raw DEFLATE, flate.DefaultCompression) into
+// out, returning false once the deflated bytes pass out.most.
+func deflateInto(out *budgetWriter, b []byte) (bool, error) {
 	w := flateWriters.Get().(*flate.Writer)
 	defer flateWriters.Put(w)
-	out := &budgetWriter{buf: make([]byte, 0, min(len(b)/2+64, most)), most: most}
 	w.Reset(out)
 	_, err := w.Write(b)
 	if err == nil {
@@ -155,11 +173,11 @@ func deflateWithin(b []byte, most int) ([]byte, bool, error) {
 	w.Reset(io.Discard)
 	switch {
 	case errors.Is(err, errNoGain):
-		return nil, false, nil
+		return false, nil
 	case err != nil:
-		return nil, false, err
+		return false, err
 	}
-	return out.buf, true, nil
+	return true, nil
 }
 
 // inflate is data inflated, room bytes at most: more is ErrPackedTooLarge.

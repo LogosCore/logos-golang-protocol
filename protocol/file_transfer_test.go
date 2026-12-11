@@ -2,6 +2,8 @@ package protocol
 
 import (
 	"bytes"
+	"crypto/rand"
+	"math"
 	"strings"
 	"testing"
 
@@ -340,4 +342,61 @@ func TestResumeAndTaskCtx(t *testing.T) {
 	if ItemName(ItemResume) != "resume" {
 		t.Error(ItemName(ItemResume))
 	}
+}
+
+func TestTransferInt64Bounds(t *testing.T) {
+	xfer := make([]byte, 16)
+	sum := make([]byte, 32)
+	over := uint64(math.MaxInt64) + 1
+	if (ChunkItem{T: ItemChunk, Xfer: xfer, Off: 0, Total: &over, Task: xfer}).Validate() == nil {
+		t.Error("chunk total > MaxInt64 accepted")
+	}
+	if (ChunkItem{T: ItemChunk, Xfer: xfer, Off: math.MaxInt64, Data: []byte("a")}).Validate() == nil {
+		t.Error("chunk off+len > MaxInt64 accepted")
+	}
+	if (AckItem{T: ItemAck, Xfer: xfer, Next: &over}).Validate() == nil {
+		t.Error("ack next > MaxInt64 accepted")
+	}
+	if (FileOffer{Xfer: xfer, Name: "a", Size: over, SHA256: sum}).Validate() == nil {
+		t.Error("file offer size > MaxInt64 accepted")
+	}
+	rawDown, _ := ResultData(FileDownload{Xfer: xfer, Path: "/a", Size: over, SHA256: sum})
+	if _, err := ReadFileDownload(0, rawDown); err == nil {
+		t.Error("file_download size > MaxInt64 accepted")
+	}
+	rawUp, _ := ResultData(FileUpload{Xfer: xfer, Path: "/a", Size: over, SHA256: sum})
+	if _, err := ReadFileUpload(0, rawUp); err == nil {
+		t.Error("file_upload size > MaxInt64 accepted")
+	}
+	rawStream, _ := ResultData(FileStream{Xfer: xfer, Path: "/a", Size: over})
+	if _, err := ReadFileStream(0, rawStream); err == nil {
+		t.Error("file_stream size > MaxInt64 accepted")
+	}
+	rawShot, _ := ResultData(Screenshot{Xfer: xfer, Size: over, SHA256: sum, Width: 1, Height: 1})
+	if _, err := ReadScreenshot(0, rawShot); err == nil {
+		t.Error("screenshot size > MaxInt64 accepted")
+	}
+}
+
+func BenchmarkPackChunk512K(b *testing.B) {
+	xfer := make([]byte, 16)
+	rnd := make([]byte, MaxChunkData)
+	_, _ = rand.Read(rnd)
+	incompressible, _ := MarshalCBOR(ChunkItem{T: ItemChunk, Xfer: xfer, Off: MaxChunkData, Data: rnd})
+	compressible, _ := MarshalCBOR(ChunkItem{T: ItemChunk, Xfer: xfer, Off: MaxChunkData, Data: bytes.Repeat([]byte("drwxr-xr-x 2 root root\n"), MaxChunkData/23)})
+
+	b.Run("incompressible", func(b *testing.B) {
+		b.ReportAllocs()
+		b.SetBytes(MaxChunkData)
+		for b.Loop() {
+			_, _, _ = Pack(incompressible)
+		}
+	})
+	b.Run("compressible", func(b *testing.B) {
+		b.ReportAllocs()
+		b.SetBytes(MaxChunkData)
+		for b.Loop() {
+			_, _, _ = Pack(compressible)
+		}
+	})
 }

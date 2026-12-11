@@ -8,6 +8,7 @@ import (
 	"crypto/x509"
 	"errors"
 	"fmt"
+	"math"
 	"net"
 	"reflect"
 
@@ -722,6 +723,8 @@ func (a AckItem) Validate() error {
 		return errors.New("ack: xfer and next come together")
 	case a.Xfer != nil && len(a.Xfer) != 16:
 		return errors.New("ack: xfer is 16 bytes")
+	case a.Next != nil && *a.Next > math.MaxInt64:
+		return errors.New("ack: next overflows int64")
 	case a.Hold && a.Xfer == nil:
 		return errors.New("ack: hold comes with xfer")
 	case a.Ctx != nil && a.Xfer == nil:

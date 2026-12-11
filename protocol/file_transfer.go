@@ -3,6 +3,7 @@ package protocol
 import (
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 
 	"github.com/fxamacker/cbor/v2"
@@ -66,6 +67,10 @@ func (c ChunkItem) Validate() error {
 		return errors.New("chunk: the first says total and task")
 	case c.Off != 0 && (c.Total != nil || c.Task != nil || c.Name != ""):
 		return errors.New("chunk: only the first says total, task and name")
+	case c.Total != nil && *c.Total > math.MaxInt64:
+		return errors.New("chunk: total overflows int64")
+	case c.Off > math.MaxInt64-uint64(len(c.Data)):
+		return errors.New("chunk: offset overflows int64")
 	case c.Total != nil && uint64(len(c.Data)) > *c.Total:
 		return errors.New("chunk: more data than total")
 	case len(c.Ctx) > MaxTransferCtx:
@@ -98,6 +103,8 @@ func ReadFileDownload(seq uint64, data cbor.RawMessage) (*FileDownload, error) {
 		return nil, errors.New("file_download: xfer is 16 bytes")
 	case f.Path == "":
 		return nil, errors.New("file_download: a path")
+	case f.Size > math.MaxInt64:
+		return nil, errors.New("file_download: size overflows int64")
 	case len(f.SHA256) != 32:
 		return nil, errors.New("file_download: sha256 is 32 bytes")
 	}
@@ -128,6 +135,8 @@ func (o FileOffer) Validate() error {
 		return errors.New("file: xfer is 16 bytes")
 	case !o.Stream && len(o.SHA256) != 32:
 		return errors.New("file: sha256 is 32 bytes")
+	case o.Size > math.MaxInt64:
+		return errors.New("file: size overflows int64")
 	case o.Stream && (o.SHA256 != nil || o.Size != 0):
 		return errors.New("file: a stream's size and sha256 come with its chunks")
 	case o.Name == "" || strings.ContainsAny(o.Name, "/\\\x00"):
@@ -182,6 +191,8 @@ func ReadFileUpload(seq uint64, data cbor.RawMessage) (*FileUpload, error) {
 		return nil, errors.New("file_upload: xfer is 16 bytes")
 	case f.Path == "":
 		return nil, errors.New("file_upload: a path")
+	case f.Size > math.MaxInt64:
+		return nil, errors.New("file_upload: size overflows int64")
 	case len(f.SHA256) != 32:
 		return nil, errors.New("file_upload: sha256 is 32 bytes")
 	}
@@ -212,6 +223,8 @@ func ReadFileStream(seq uint64, data cbor.RawMessage) (*FileStream, error) {
 		return nil, errors.New("file_stream: xfer is 16 bytes")
 	case f.Path == "":
 		return nil, errors.New("file_stream: a path")
+	case f.Size > math.MaxInt64:
+		return nil, errors.New("file_stream: size overflows int64")
 	case f.SHA256 != nil && len(f.SHA256) != 32:
 		return nil, errors.New("file_stream: sha256 is 32 bytes")
 	}
@@ -247,7 +260,9 @@ func ReadScreenshot(seq uint64, data cbor.RawMessage) (*Screenshot, error) {
 		return nil, errors.New("screenshot: xfer is 16 bytes")
 	case len(s.SHA256) != 32:
 		return nil, errors.New("screenshot: sha256 is 32 bytes")
-	case s.Width == 0 || s.Height == 0:
+	case s.Size > math.MaxInt64:
+		return nil, errors.New("screenshot: size overflows int64")
+	case s.Width == 0 || s.Height == 0 || s.Width > math.MaxInt64 || s.Height > math.MaxInt64:
 		return nil, errors.New("screenshot: width and height, in pixels")
 	}
 	return &s, nil
