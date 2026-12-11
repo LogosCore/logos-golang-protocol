@@ -167,7 +167,7 @@ func TestStreamItems(t *testing.T) {
 	if _, err := ReadFileStream(0, bad); err == nil {
 		t.Fatal("a short sha256: taken")
 	}
-	if a, ok := KnownAction(ActionStreamFile); !ok || a.Result != ResultFileStream || a.Params[ParamMaxRate] != "" {
+	if a, ok := KnownAction(ActionStreamFile); !ok || a.Result != ResultFileStream || a.Params[ParamMaxRate] != FieldBytes {
 		t.Errorf("stream_file: %+v %v", a, ok)
 	}
 }
@@ -177,7 +177,7 @@ func TestStreamItems(t *testing.T) {
 func TestStreamParam(t *testing.T) {
 	up := BuildCommand{ID: "stream_upload", Result: ResultFileUpload, Action: ActionUploadStream, Params: []FieldSpec{
 		{Key: "stream", Type: FieldStream, Required: true}, {Key: "path", Type: FieldString, Required: true},
-		{Key: "overwrite", Type: FieldBool, Default: false}}}
+		{Key: "overwrite", Type: FieldBool, Default: false}, {Key: ParamMaxRate, Type: FieldBytes, Default: 0}}}
 	if err := validateBuildCommand(up, nil); err != nil {
 		t.Fatalf("upload_stream: %v", err)
 	}
@@ -207,15 +207,20 @@ func TestStreamParam(t *testing.T) {
 	}
 }
 
-// download_file and upload_file take max_rate, bytes a second, as they take
-// path: every command of them declares it. The streams take none.
+// download_file, upload_file, stream_file and upload_stream take max_rate,
+// bytes a second, as they take path: every command of them declares it.
 func TestMaxRateParam(t *testing.T) {
 	download := BuildCommand{ID: "download", Result: ResultFileDownload, Action: ActionDownloadFile, Params: []FieldSpec{
 		{Key: "path", Num: 1, Type: FieldString, Required: true}, {Key: ParamMaxRate, Num: 2, Type: FieldBytes, Default: 0}}}
 	upload := BuildCommand{ID: "upload", Result: ResultFileUpload, Action: ActionUploadFile, Params: []FieldSpec{
 		{Key: "file", Num: 1, Type: FieldFile, Required: true}, {Key: "path", Num: 2, Type: FieldString, Required: true},
 		{Key: "overwrite", Num: 3, Type: FieldBool, Default: false}, {Key: ParamMaxRate, Num: 4, Type: FieldBytes, Default: 0}}}
-	for _, c := range []BuildCommand{download, upload} {
+	streamDown := BuildCommand{ID: "stream_download", Result: ResultFileStream, Action: ActionStreamFile, Params: []FieldSpec{
+		{Key: "path", Num: 1, Type: FieldString, Required: true}, {Key: ParamMaxRate, Num: 2, Type: FieldBytes, Default: 0}}}
+	streamUp := BuildCommand{ID: "stream_upload", Result: ResultFileUpload, Action: ActionUploadStream, Params: []FieldSpec{
+		{Key: "stream", Num: 1, Type: FieldStream, Required: true}, {Key: "path", Num: 2, Type: FieldString, Required: true},
+		{Key: "overwrite", Num: 3, Type: FieldBool, Default: false}, {Key: ParamMaxRate, Num: 4, Type: FieldBytes, Default: 0}}}
+	for _, c := range []BuildCommand{download, upload, streamDown, streamUp} {
 		if err := validateBuildCommand(c, nil); err != nil {
 			t.Errorf("%s: %v", c.ID, err)
 		}
@@ -228,8 +233,10 @@ func TestMaxRateParam(t *testing.T) {
 		t.Errorf("max_rate with no default: %v", err)
 	}
 	for name, c := range map[string]BuildCommand{
-		"a download without it": {ID: "download", Result: ResultFileDownload, Action: ActionDownloadFile, Params: download.Params[:1]},
-		"an upload without it":  {ID: "upload", Result: ResultFileUpload, Action: ActionUploadFile, Params: upload.Params[:3]},
+		"a download without it":        {ID: "download", Result: ResultFileDownload, Action: ActionDownloadFile, Params: download.Params[:1]},
+		"an upload without it":         {ID: "upload", Result: ResultFileUpload, Action: ActionUploadFile, Params: upload.Params[:3]},
+		"a stream_download without it": {ID: "stream_download", Result: ResultFileStream, Action: ActionStreamFile, Params: streamDown.Params[:1]},
+		"a stream_upload without it":   {ID: "stream_upload", Result: ResultFileUpload, Action: ActionUploadStream, Params: streamUp.Params[:3]},
 		"an int": {ID: "download", Result: ResultFileDownload, Action: ActionDownloadFile,
 			Params: []FieldSpec{download.Params[0], {Key: ParamMaxRate, Num: 2, Type: FieldInt, Default: 0}}},
 	} {
@@ -246,10 +253,12 @@ func TestMaxRateParam(t *testing.T) {
 	if a, ok := KnownAction(ActionUploadFile); !ok || a.Result != ResultFileUpload || len(a.Params) != 4 || a.Params[ParamMaxRate] != FieldBytes {
 		t.Errorf("upload_file: %+v %v", a, ok)
 	}
-	for _, action := range []string{ActionStreamFile, ActionUploadStream} {
-		if a, ok := KnownAction(action); !ok || a.Params[ParamMaxRate] != "" {
-			t.Errorf("%s takes max_rate: %+v %v", action, a, ok)
-		}
+	if a, ok := KnownAction(ActionStreamFile); !ok || a.Result != ResultFileStream || len(a.Params) != 2 ||
+		a.Params["path"] != FieldString || a.Params[ParamMaxRate] != FieldBytes {
+		t.Errorf("stream_file: %+v %v", a, ok)
+	}
+	if a, ok := KnownAction(ActionUploadStream); !ok || a.Result != ResultFileUpload || len(a.Params) != 4 || a.Params[ParamMaxRate] != FieldBytes {
+		t.Errorf("upload_stream: %+v %v", a, ok)
 	}
 	// The task's arg: whole bytes a second, 0 or more.
 	for _, tc := range []struct {

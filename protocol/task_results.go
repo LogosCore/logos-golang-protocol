@@ -75,11 +75,12 @@ const (
 	// second; the command's result is a ResultFileUpload.
 	ActionUploadFile = "upload_file"
 	// ActionStreamFile streams a file to whoever downloads it: core gives
-	// path; the command's result is a ResultFileStream.
+	// path and max_rate (ParamMaxRate); the command's result is a
+	// ResultFileStream.
 	ActionStreamFile = "stream_file"
 	// ActionUploadStream puts a file on the host streamed as it is
-	// uploaded: core gives path, stream and overwrite; the command's result
-	// is a ResultFileUpload.
+	// uploaded: core gives path, stream, overwrite and max_rate
+	// (ParamMaxRate); the command's result is a ResultFileUpload.
 	ActionUploadStream = "upload_stream"
 	// ActionDeletePath removes a file, a link or a folder on the host: core
 	// gives path and recursive (a folder with what is in it). It has no
@@ -258,13 +259,12 @@ const (
 	ParamCredential = "credential"
 )
 
-// ParamMaxRate is the most a file moves in a download_file or an upload_file
-// task: bytes a second, a FieldBytes param of both actions, which every
-// command of them declares as it does path (docs:
-// contracts/task-results-and-actions, Max speed). 0, or no value, is no cap.
-// The minion keeps it, both ways (docs: contracts/minion-messages, A capped
-// transfer). The stream actions take none: a stream goes as whoever is at
-// its far end takes it.
+// ParamMaxRate is the most a file moves in a download_file, upload_file,
+// stream_file or upload_stream task: bytes a second, a FieldBytes param of
+// all four actions, which every command of them declares as it does path
+// (docs: contracts/task-results-and-actions, Max speed). 0, or no value, is
+// no cap. The minion keeps it, both ways (docs: contracts/minion-messages, A
+// capped transfer).
 const ParamMaxRate = "max_rate"
 
 // Tunnel fronts: what core puts in front of a tunnel task's streams, the
@@ -525,8 +525,8 @@ var actions = map[string]CommandAction{
 	ActionDownloadFile: {Params: map[string]FieldType{"path": FieldString, ParamMaxRate: FieldBytes}, Result: ResultFileDownload},
 	ActionUploadFile: {Params: map[string]FieldType{"path": FieldString, "file": FieldFile, "overwrite": FieldBool, ParamMaxRate: FieldBytes},
 		Result: ResultFileUpload},
-	ActionStreamFile: {Params: map[string]FieldType{"path": FieldString}, Result: ResultFileStream},
-	ActionUploadStream: {Params: map[string]FieldType{"path": FieldString, "stream": FieldStream, "overwrite": FieldBool},
+	ActionStreamFile: {Params: map[string]FieldType{"path": FieldString, ParamMaxRate: FieldBytes}, Result: ResultFileStream},
+	ActionUploadStream: {Params: map[string]FieldType{"path": FieldString, "stream": FieldStream, "overwrite": FieldBool, ParamMaxRate: FieldBytes},
 		Result: ResultFileUpload},
 	ActionDeletePath:       {Params: map[string]FieldType{"path": FieldString, "recursive": FieldBool}},
 	ActionWalkDir:          {Params: map[string]FieldType{"path": FieldString}, Result: ResultDirWalk},
