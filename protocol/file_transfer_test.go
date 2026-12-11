@@ -53,7 +53,8 @@ func TestReadFileDownload(t *testing.T) {
 	if _, err := ReadFileDownload(0, bad); err == nil {
 		t.Error("a short sha256 passed")
 	}
-	if a, ok := KnownAction(ActionDownloadFile); !ok || a.Result != ResultFileDownload || a.Params["path"] != FieldString || !KnownResult(ResultFileDownload) {
+	if a, ok := KnownAction(ActionDownloadFile); !ok || a.Result != ResultFileDownload || a.Params["path"] != FieldString ||
+		a.Params[ParamMaxRate] != FieldBytes || !KnownResult(ResultFileDownload) {
 		t.Errorf("download_file: %+v %v", a, ok)
 	}
 }
@@ -166,8 +167,8 @@ func TestStreamItems(t *testing.T) {
 	if _, err := ReadFileStream(0, bad); err == nil {
 		t.Fatal("a short sha256: taken")
 	}
-	if a, ok := KnownAction(ActionStreamFile); !ok || a.Result != ResultFileStream {
-		t.Fatal("stream_file")
+	if a, ok := KnownAction(ActionStreamFile); !ok || a.Result != ResultFileStream || a.Params[ParamMaxRate] != "" {
+		t.Errorf("stream_file: %+v %v", a, ok)
 	}
 }
 
@@ -203,6 +204,73 @@ func TestStreamParam(t *testing.T) {
 	offer.Size = 5
 	if err := offer.Validate(); err == nil {
 		t.Fatal("a stream offer with a size: taken")
+	}
+}
+
+// download_file and upload_file take max_rate, bytes a second, as they take
+// path: every command of them declares it. The streams take none.
+func TestMaxRateParam(t *testing.T) {
+	download := BuildCommand{ID: "download", Result: ResultFileDownload, Action: ActionDownloadFile, Params: []FieldSpec{
+		{Key: "path", Num: 1, Type: FieldString, Required: true}, {Key: ParamMaxRate, Num: 2, Type: FieldBytes, Default: 0}}}
+	upload := BuildCommand{ID: "upload", Result: ResultFileUpload, Action: ActionUploadFile, Params: []FieldSpec{
+		{Key: "file", Num: 1, Type: FieldFile, Required: true}, {Key: "path", Num: 2, Type: FieldString, Required: true},
+		{Key: "overwrite", Num: 3, Type: FieldBool, Default: false}, {Key: ParamMaxRate, Num: 4, Type: FieldBytes, Default: 0}}}
+	for _, c := range []BuildCommand{download, upload} {
+		if err := validateBuildCommand(c, nil); err != nil {
+			t.Errorf("%s: %v", c.ID, err)
+		}
+	}
+	// An action's param needs no default, as path: left out of a task, the
+	// minion has no value, which is no cap.
+	bare := download
+	bare.Params = []FieldSpec{download.Params[0], {Key: ParamMaxRate, Num: 2, Type: FieldBytes}}
+	if err := validateBuildCommand(bare, nil); err != nil {
+		t.Errorf("max_rate with no default: %v", err)
+	}
+	for name, c := range map[string]BuildCommand{
+		"a download without it": {ID: "download", Result: ResultFileDownload, Action: ActionDownloadFile, Params: download.Params[:1]},
+		"an upload without it":  {ID: "upload", Result: ResultFileUpload, Action: ActionUploadFile, Params: upload.Params[:3]},
+		"an int": {ID: "download", Result: ResultFileDownload, Action: ActionDownloadFile,
+			Params: []FieldSpec{download.Params[0], {Key: ParamMaxRate, Num: 2, Type: FieldInt, Default: 0}}},
+	} {
+		err := validateBuildCommand(c, nil)
+		if err == nil || !strings.Contains(err.Error(), `takes a bytes param "max_rate"`) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	// The actions as this version defines them.
+	if a, ok := KnownAction(ActionDownloadFile); !ok || a.Result != ResultFileDownload || len(a.Params) != 2 ||
+		a.Params["path"] != FieldString || a.Params[ParamMaxRate] != FieldBytes {
+		t.Errorf("download_file: %+v %v", a, ok)
+	}
+	if a, ok := KnownAction(ActionUploadFile); !ok || a.Result != ResultFileUpload || len(a.Params) != 4 || a.Params[ParamMaxRate] != FieldBytes {
+		t.Errorf("upload_file: %+v %v", a, ok)
+	}
+	for _, action := range []string{ActionStreamFile, ActionUploadStream} {
+		if a, ok := KnownAction(action); !ok || a.Params[ParamMaxRate] != "" {
+			t.Errorf("%s takes max_rate: %+v %v", action, a, ok)
+		}
+	}
+	// The task's arg: whole bytes a second, 0 or more.
+	for _, tc := range []struct {
+		v    any
+		want string
+	}{
+		{0, ""}, {65536, ""}, {int64(1) << 40, ""},
+		{1.5, "must be an integer within int64 range"}, {-1, "must not be negative"}, {"64k", "must be a number"},
+	} {
+		if _, problems := TaskArgs(download.Params, map[string]any{"path": "/x", ParamMaxRate: tc.v}); problems[ParamMaxRate] != tc.want {
+			t.Errorf("max_rate %v: %v", tc.v, problems)
+		}
+	}
+	// Its default where the operator gives none; on the wire by its num, as
+	// any arg: what a minion reads it by.
+	if args, problems := TaskArgs(download.Params, map[string]any{"path": "/x"}); problems != nil || args[ParamMaxRate] != int64(0) {
+		t.Errorf("left out, its default: %v %v", args, problems)
+	}
+	args, problems := TaskArgs(download.Params, map[string]any{"path": "/x", ParamMaxRate: 65536})
+	if n, ok := ArgInt(WireArgs(download.Params, args), 2); problems != nil || !ok || n != 65536 {
+		t.Errorf("max_rate on the wire: %v %v", args, problems)
 	}
 }
 

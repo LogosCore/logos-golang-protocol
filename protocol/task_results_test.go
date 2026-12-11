@@ -44,7 +44,7 @@ func TestCommandResultsAndActions(t *testing.T) {
 	}
 	upload := BuildCommand{ID: "upload", Result: ResultFileUpload, Action: ActionUploadFile, Params: []FieldSpec{
 		{Key: "file", Type: FieldFile, Required: true}, {Key: "path", Type: FieldString, Required: true},
-		{Key: "overwrite", Type: FieldBool, Default: false}}}
+		{Key: "overwrite", Type: FieldBool, Default: false}, {Key: ParamMaxRate, Type: FieldBytes, Default: 0}}}
 	if err := validateBuildCommand(upload, nil); err != nil {
 		t.Errorf("upload_file: %v", err)
 	}
