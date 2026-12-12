@@ -332,6 +332,21 @@ type BuildCommand struct {
 	// Required with Composite, refused without; a build that picks the
 	// composite has them (PickCommands).
 	Uses []string `json:"uses,omitempty"`
+	// Preprocess has core call the factory (TypeFactoryPreprocess) before a
+	// task of the command goes to the minion, preparing its wire args and
+	// files (and optional ctx for Postprocess). Requires an op; not with
+	// Composite, tunnel or delegate actions (task_processing.go).
+	Preprocess bool `json:"preprocess,omitempty"`
+	// Postprocess has core call the factory (TypeFactoryPostprocess) once the
+	// minion sends the task's done part, turning what the minion returned into
+	// the task's final output, data and files. Requires an op; not with
+	// Composite, tunnel, delegate or live-streaming commands.
+	Postprocess bool `json:"postprocess,omitempty"`
+	// WireParams are the params the minion reads on the wire when they differ
+	// from Params (Preprocess only): each has a num (1 to MaxCommandNumber),
+	// one file at most, no stream and no when. When WireParams is set, Params
+	// carry no num and no stream.
+	WireParams []FieldSpec `json:"wire_params,omitempty"`
 }
 
 // CanOpen reports whether the command's minion opens kind (OpenTCP,
@@ -758,6 +773,24 @@ func validateCommandNumbers(c BuildCommand) error {
 	if c.Op < 1 || c.Op > MaxCommandNumber {
 		return fmt.Errorf("op must be 1 to %d", MaxCommandNumber)
 	}
+	if len(c.WireParams) > 0 {
+		for _, p := range c.Params {
+			if p.Num != 0 {
+				return fmt.Errorf("param %q: a command with wire_params numbers wire_params, not params", p.Key)
+			}
+		}
+		nums := make(map[int]string, len(c.WireParams))
+		for _, p := range c.WireParams {
+			if p.Num < 1 || p.Num > MaxCommandNumber {
+				return fmt.Errorf("wire_param %q: num must be 1 to %d", p.Key, MaxCommandNumber)
+			}
+			if other, dup := nums[p.Num]; dup {
+				return fmt.Errorf("wire_param %q: num %d is %q's", p.Key, p.Num, other)
+			}
+			nums[p.Num] = p.Key
+		}
+		return nil
+	}
 	nums := make(map[int]string, len(c.Params))
 	for _, p := range c.Params {
 		if IsCoreParam(c.Action, p.Key) {
@@ -792,6 +825,9 @@ func validateBuildCommand(c BuildCommand, targets map[string]bool) error {
 		return err
 	}
 	if err := validateComposite(c); err != nil {
+		return err
+	}
+	if err := validateTaskProcessing(c); err != nil {
 		return err
 	}
 	if c.Legacy && (c.Default || c.Required) {
