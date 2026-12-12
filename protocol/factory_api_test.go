@@ -17,6 +17,7 @@ func TestAPIScopesValidationAndExpansion(t *testing.T) {
 		ScopeTasksRead, ScopeTasksWrite,
 		ScopeTimelineRead, ScopeTimelineWrite,
 		ScopeFilesRead, ScopeFilesWrite,
+		ScopeDistributionRead, ScopeDistributionWrite,
 	}
 	for _, s := range all {
 		if !KnownAPIScope(s) {
@@ -36,14 +37,14 @@ func TestAPIScopesValidationAndExpansion(t *testing.T) {
 		t.Fatal("expected unknown scope error")
 	}
 
-	expanded := ExpandAPIScopes([]string{ScopeWikiWrite, ScopeHostsRead, ScopeWikiRead})
-	wantExpanded := []string{ScopeHostsRead, ScopeWikiRead, ScopeWikiWrite}
+	expanded := ExpandAPIScopes([]string{ScopeWikiWrite, ScopeHostsRead, ScopeWikiRead, ScopeDistributionWrite})
+	wantExpanded := []string{ScopeHostsRead, ScopeWikiRead, ScopeWikiWrite, ScopeDistributionRead, ScopeDistributionWrite}
 	if strings.Join(expanded, ",") != strings.Join(wantExpanded, ",") {
 		t.Fatalf("ExpandAPIScopes = %v, want %v", expanded, wantExpanded)
 	}
 
-	ro := ReadOnlyAPIScopes([]string{ScopeWikiWrite, ScopeSessionRead, ScopeCredentialsWrite})
-	wantRO := []string{ScopeSessionRead, ScopeCredentialsRead, ScopeWikiRead}
+	ro := ReadOnlyAPIScopes([]string{ScopeWikiWrite, ScopeSessionRead, ScopeCredentialsWrite, ScopeDistributionWrite})
+	wantRO := []string{ScopeSessionRead, ScopeCredentialsRead, ScopeWikiRead, ScopeDistributionRead}
 	if strings.Join(ro, ",") != strings.Join(wantRO, ",") {
 		t.Fatalf("ReadOnlyAPIScopes = %v, want %v", ro, wantRO)
 	}

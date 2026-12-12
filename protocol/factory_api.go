@@ -14,22 +14,24 @@ const FactoryTaskTokenPrefix = "lgf_"
 // (docs: contracts/factory-api.md). Every scope is confined to the task's
 // operation (and session:read / build:read to the task's own session and build).
 const (
-	ScopeSessionRead      = "session:read"
-	ScopeBuildRead        = "build:read"
-	ScopeHostsRead        = "hosts:read"
-	ScopeHostsWrite       = "hosts:write"
-	ScopeCredentialsRead  = "credentials:read"
-	ScopeCredentialsWrite = "credentials:write"
-	ScopeHashesRead       = "hashes:read"
-	ScopeHashesWrite      = "hashes:write"
-	ScopeWikiRead         = "wiki:read"
-	ScopeWikiWrite        = "wiki:write"
-	ScopeTasksRead        = "tasks:read"
-	ScopeTasksWrite       = "tasks:write"
-	ScopeTimelineRead     = "timeline:read"
-	ScopeTimelineWrite    = "timeline:write"
-	ScopeFilesRead        = "files:read"
-	ScopeFilesWrite       = "files:write"
+	ScopeSessionRead       = "session:read"
+	ScopeBuildRead         = "build:read"
+	ScopeHostsRead         = "hosts:read"
+	ScopeHostsWrite        = "hosts:write"
+	ScopeCredentialsRead   = "credentials:read"
+	ScopeCredentialsWrite  = "credentials:write"
+	ScopeHashesRead        = "hashes:read"
+	ScopeHashesWrite       = "hashes:write"
+	ScopeWikiRead          = "wiki:read"
+	ScopeWikiWrite         = "wiki:write"
+	ScopeTasksRead         = "tasks:read"
+	ScopeTasksWrite        = "tasks:write"
+	ScopeTimelineRead      = "timeline:read"
+	ScopeTimelineWrite     = "timeline:write"
+	ScopeFilesRead         = "files:read"
+	ScopeFilesWrite        = "files:write"
+	ScopeDistributionRead  = "distribution:read"
+	ScopeDistributionWrite = "distribution:write"
 )
 
 var apiScopesOrder = []string{
@@ -49,25 +51,29 @@ var apiScopesOrder = []string{
 	ScopeTimelineWrite,
 	ScopeFilesRead,
 	ScopeFilesWrite,
+	ScopeDistributionRead,
+	ScopeDistributionWrite,
 }
 
 var knownAPIScopes = map[string]bool{
-	ScopeSessionRead:      true,
-	ScopeBuildRead:        true,
-	ScopeHostsRead:        true,
-	ScopeHostsWrite:       true,
-	ScopeCredentialsRead:  true,
-	ScopeCredentialsWrite: true,
-	ScopeHashesRead:       true,
-	ScopeHashesWrite:      true,
-	ScopeWikiRead:         true,
-	ScopeWikiWrite:        true,
-	ScopeTasksRead:        true,
-	ScopeTasksWrite:       true,
-	ScopeTimelineRead:     true,
-	ScopeTimelineWrite:    true,
-	ScopeFilesRead:        true,
-	ScopeFilesWrite:       true,
+	ScopeSessionRead:       true,
+	ScopeBuildRead:         true,
+	ScopeHostsRead:         true,
+	ScopeHostsWrite:        true,
+	ScopeCredentialsRead:   true,
+	ScopeCredentialsWrite:  true,
+	ScopeHashesRead:        true,
+	ScopeHashesWrite:       true,
+	ScopeWikiRead:          true,
+	ScopeWikiWrite:         true,
+	ScopeTasksRead:         true,
+	ScopeTasksWrite:        true,
+	ScopeTimelineRead:      true,
+	ScopeTimelineWrite:     true,
+	ScopeFilesRead:         true,
+	ScopeFilesWrite:        true,
+	ScopeDistributionRead:  true,
+	ScopeDistributionWrite: true,
 }
 
 // KnownAPIScope reports whether scope is one of the protocol's factory API
