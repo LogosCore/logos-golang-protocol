@@ -70,6 +70,10 @@ type FactoryCommand struct {
 	// Result is what its task's data is: one of core's results; empty: no
 	// declared shape, shown raw.
 	Result string `json:"result,omitempty"`
+	// APIScopes are optional permission tags (contracts/factory-api.md)
+	// granting factory.command a rolling task token (lgf_...) for core's API
+	// in the task's operation.
+	APIScopes []string `json:"api_scopes,omitempty"`
 }
 
 // FactoryCommand returns the factory command with id, if declared.
@@ -156,6 +160,9 @@ func validateFactoryCommand(c FactoryCommand) error {
 	if err := validateText(c.Label, c.Description); err != nil {
 		return err
 	}
+	if err := ValidateAPIScopes(c.APIScopes); err != nil {
+		return err
+	}
 	keys := make(map[string]bool, len(c.Params))
 	files := 0
 	for _, p := range c.Params {
@@ -187,7 +194,10 @@ func validateFactoryCommand(c FactoryCommand) error {
 // task's credentials) are for the task alone: a factory does not log them,
 // keep them past the task, or put them in its output, data or files.
 type FactoryCommandRequest struct {
-	TaskID string `json:"task_id"`
+	TaskID      string `json:"task_id"`
+	OperationID string `json:"operation_id,omitempty"`
+	SessionID   string `json:"session_id,omitempty"`
+	BuildID     string `json:"build_id,omitempty"`
 	// Command is the factory command, by id; Args its args by param key,
 	// defaults filled in. A file param's arg is the file's id, a credential
 	// param's the credential's (a credential list's, their ids).
@@ -195,9 +205,16 @@ type FactoryCommandRequest struct {
 	Args    map[string]any `json:"args,omitempty"`
 	// Actor is who queued the task, as a build's.
 	Actor *Actor `json:"actor,omitempty"`
-	// Session is the task's session, Build its build.
-	Session SessionRecord `json:"session"`
-	Build   BuildRecord   `json:"build"`
+	// Target, Platform, OS and Arch carry the unified task header when Session
+	// and Build are omitted (fetched on demand via session:read / build:read).
+	Target   string `json:"target,omitempty"`
+	Platform string `json:"platform,omitempty"`
+	OS       string `json:"os,omitempty"`
+	Arch     string `json:"arch,omitempty"`
+	// Session is the task's session, Build its build (legacy inline mode;
+	// omitted when the slim unified header is sent).
+	Session SessionRecord `json:"session,omitzero"`
+	Build   BuildRecord   `json:"build,omitzero"`
 	// Files are the files the args name, by id, each with a link to fetch
 	// it whole.
 	Files map[string]BuildFile `json:"files,omitempty"`
@@ -208,6 +225,10 @@ type FactoryCommandRequest struct {
 	// PUT of the whole, with its Content-Length and its name
 	// (HeaderFileName), as a composite's code does (ComposeRequest).
 	UploadURL string `json:"upload_url"`
+	// APIToken and APIScopes are present when the command declares api_scopes
+	// and at least one scope is granted.
+	APIToken  string   `json:"api_token,omitempty"`
+	APIScopes []string `json:"api_scopes,omitempty"`
 }
 
 // FactoryCommandReply is the factory.command reply payload: the instance
@@ -430,6 +451,13 @@ type BuildRecord struct {
 	// Files are the build files its values name, by id, each with a new
 	// link.
 	Files map[string]BuildFile `json:"files,omitempty"`
+	// BuildDeleted is true when the original build record was deleted and core
+	// serves this view from the session's build snapshot (GET
+	// /api/factory/tasks/:task/build). Request, Artifact and Files are omitted.
+	BuildDeleted bool     `json:"build_deleted,omitempty"`
+	Commands     []string `json:"commands,omitempty"`
+	Compression  string   `json:"compression,omitempty"`
+	Envelope     string   `json:"envelope,omitempty"`
 }
 
 // BuildRecordErrorCode is one of a build's error codes: its factory's
@@ -477,9 +505,10 @@ type FactoryCommandOutput struct {
 // replies CodeNotFound instead when it no longer waits for the task from this
 // instance (it was stopped, or is another's), and the factory stops it.
 type FactoryCommandOutputReply struct {
-	TaskID string `json:"task_id"`
-	Seq    int64  `json:"seq"`
-	Ack    bool   `json:"ack"`
+	TaskID   string `json:"task_id"`
+	Seq      int64  `json:"seq"`
+	Ack      bool   `json:"ack"`
+	APIToken string `json:"api_token,omitempty"`
 }
 
 // FactoryCommandResult is the factory.command.result payload: how a task
@@ -542,14 +571,35 @@ func (r FactoryCommandRequest) Validate() error {
 	case !IsLink(r.UploadURL):
 		return fmt.Errorf("upload_url must be a link")
 	}
-	if err := r.Session.Validate(); err != nil {
-		return fmt.Errorf("session: %w", err)
+	if r.Session.SessionID != "" {
+		if err := r.Session.Validate(); err != nil {
+			return fmt.Errorf("session: %w", err)
+		}
+		if err := r.Build.Validate(); err != nil {
+			return fmt.Errorf("build: %w", err)
+		}
+		if r.Session.BuildID != r.Build.BuildID || r.Session.Target != r.Build.Target || r.Session.Platform != r.Build.Platform {
+			return fmt.Errorf("session: its build_id, target and platform are its build's")
+		}
+	} else {
+		switch {
+		case !syncIDPattern.MatchString(r.OperationID):
+			return fmt.Errorf("operation_id must be a lowercase UUID")
+		case !syncIDPattern.MatchString(r.SessionID):
+			return fmt.Errorf("session_id must be a lowercase UUID")
+		case !targetIDPattern.MatchString(r.Target):
+			return fmt.Errorf("target must match %s", targetIDPattern)
+		case !platformPattern.MatchString(r.Platform):
+			return fmt.Errorf("platform must be os/arch (%s)", platformPattern)
+		case r.OS == "":
+			return fmt.Errorf("os is required: the one the session's minion gave in its hello")
+		}
+		if err := validateBuildID(r.BuildID); err != nil {
+			return err
+		}
 	}
-	if err := r.Build.Validate(); err != nil {
-		return fmt.Errorf("build: %w", err)
-	}
-	if r.Session.BuildID != r.Build.BuildID || r.Session.Target != r.Build.Target || r.Session.Platform != r.Build.Platform {
-		return fmt.Errorf("session: its build_id, target and platform are its build's")
+	if err := validateTaskAPI(r.OperationID, r.APIToken, r.APIScopes); err != nil {
+		return err
 	}
 	for id, f := range r.Files {
 		if err := validateRequestFile(id, f); err != nil {
@@ -694,19 +744,21 @@ func (b BuildRecord) Validate() error {
 		return fmt.Errorf("platform must be os/arch (%s)", platformPattern)
 	case b.SchemaVersion < 1:
 		return fmt.Errorf("schema_version starts at 1")
-	case b.CreatedAt.IsZero():
+	case !b.BuildDeleted && b.CreatedAt.IsZero():
 		return fmt.Errorf("created_at is required")
 	case len(b.Warnings) > MaxBuildWarnings:
 		return fmt.Errorf("too many warnings (%d > %d)", len(b.Warnings), MaxBuildWarnings)
 	}
-	var req struct {
-		BuildID string `json:"build_id"`
-	}
-	switch {
-	case !isJSONObject(b.Request) || json.Unmarshal(b.Request, &req) != nil:
-		return fmt.Errorf("request must be the factory.build payload, a JSON object")
-	case req.BuildID != b.BuildID:
-		return fmt.Errorf("request is another build's (%q)", req.BuildID)
+	if !b.BuildDeleted {
+		var req struct {
+			BuildID string `json:"build_id"`
+		}
+		switch {
+		case !isJSONObject(b.Request) || json.Unmarshal(b.Request, &req) != nil:
+			return fmt.Errorf("request must be the factory.build payload, a JSON object")
+		case req.BuildID != b.BuildID:
+			return fmt.Errorf("request is another build's (%q)", req.BuildID)
+		}
 	}
 	for i, e := range b.ErrorCodes {
 		switch {

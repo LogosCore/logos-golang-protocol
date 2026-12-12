@@ -347,6 +347,11 @@ type BuildCommand struct {
 	// one file at most, no stream and no when. When WireParams is set, Params
 	// carry no num and no stream.
 	WireParams []FieldSpec `json:"wire_params,omitempty"`
+	// APIScopes are optional permission tags (contracts/factory-api.md)
+	// granting factory.preprocess, factory.postprocess and factory.compose a
+	// short-lived task token (lgf_...) for core's API in the task's operation.
+	// Valid only when Preprocess, Postprocess or Composite is true.
+	APIScopes []string `json:"api_scopes,omitempty"`
 }
 
 // CanOpen reports whether the command's minion opens kind (OpenTCP,
@@ -829,6 +834,14 @@ func validateBuildCommand(c BuildCommand, targets map[string]bool) error {
 	}
 	if err := validateTaskProcessing(c); err != nil {
 		return err
+	}
+	if len(c.APIScopes) > 0 {
+		if !c.Preprocess && !c.Postprocess && !c.Composite {
+			return fmt.Errorf("api_scopes applies only to commands with preprocess, postprocess or composite")
+		}
+		if err := ValidateAPIScopes(c.APIScopes); err != nil {
+			return err
+		}
 	}
 	if c.Legacy && (c.Default || c.Required) {
 		return fmt.Errorf("a legacy command is neither default nor required: no new build has it")

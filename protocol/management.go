@@ -307,7 +307,15 @@ type ManagementConfig struct {
 // Actor identifies who triggered a management operation, propagated by core
 // for module-side audit logging.
 type Actor struct {
-	Type string `json:"type"` // user | agent | system
+	Type  string      `json:"type"` // user | agent | system
+	ID    string      `json:"id"`
+	Name  string      `json:"name,omitempty"`
+	Agent *ActorAgent `json:"agent,omitempty"`
+}
+
+// ActorAgent identifies the AI agent key when an operator task was queued
+// through MCP.
+type ActorAgent struct {
 	ID   string `json:"id"`
 	Name string `json:"name,omitempty"`
 }

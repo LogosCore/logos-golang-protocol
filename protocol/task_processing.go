@@ -55,10 +55,11 @@ func (c BuildCommand) EffectiveWireParams() []FieldSpec {
 // PreprocessRequest is the factory.preprocess payload: a task's operator
 // args, input files and credentials, before core queues it for the minion.
 type PreprocessRequest struct {
-	TaskID    string    `json:"task_id"`
-	SessionID string    `json:"session_id"`
-	BuildID   string    `json:"build_id"`
-	Deadline  time.Time `json:"deadline"`
+	TaskID      string    `json:"task_id"`
+	OperationID string    `json:"operation_id,omitempty"`
+	SessionID   string    `json:"session_id"`
+	BuildID     string    `json:"build_id"`
+	Deadline    time.Time `json:"deadline"`
 	// Command and Args are the command's id and operator args by Params key,
 	// defaults filled in.
 	Command string         `json:"command"`
@@ -77,6 +78,10 @@ type PreprocessRequest struct {
 	Credentials map[string]Credential `json:"credentials,omitempty"`
 	// UploadURL is where the factory may PUT a file for the task.
 	UploadURL string `json:"upload_url"`
+	// APIToken and APIScopes are present when the command declares api_scopes
+	// and at least one scope is granted.
+	APIToken  string   `json:"api_token,omitempty"`
+	APIScopes []string `json:"api_scopes,omitempty"`
 }
 
 // PreprocessReply is the factory.preprocess reply payload: wire args to send
@@ -115,21 +120,24 @@ type PostprocessInput struct {
 // PostprocessRequest is the factory.postprocess payload: what the minion
 // returned, alongside the task's args, wire args and any ctx from preprocess.
 type PostprocessRequest struct {
-	TaskID    string           `json:"task_id"`
-	SessionID string           `json:"session_id"`
-	BuildID   string           `json:"build_id"`
-	Deadline  time.Time        `json:"deadline"`
-	Command   string           `json:"command"`
-	Args      map[string]any   `json:"args,omitempty"`
-	WireArgs  map[string]any   `json:"wire_args,omitempty"`
-	Actor     *Actor           `json:"actor,omitempty"`
-	Target    string           `json:"target"`
-	Platform  string           `json:"platform"`
-	OS        string           `json:"os"`
-	Arch      string           `json:"arch,omitempty"`
-	Ctx       []byte           `json:"ctx,omitempty"`
-	UploadURL string           `json:"upload_url"`
-	Result    PostprocessInput `json:"result"`
+	TaskID      string           `json:"task_id"`
+	OperationID string           `json:"operation_id,omitempty"`
+	SessionID   string           `json:"session_id"`
+	BuildID     string           `json:"build_id"`
+	Deadline    time.Time        `json:"deadline"`
+	Command     string           `json:"command"`
+	Args        map[string]any   `json:"args,omitempty"`
+	WireArgs    map[string]any   `json:"wire_args,omitempty"`
+	Actor       *Actor           `json:"actor,omitempty"`
+	Target      string           `json:"target"`
+	Platform    string           `json:"platform"`
+	OS          string           `json:"os"`
+	Arch        string           `json:"arch,omitempty"`
+	Ctx         []byte           `json:"ctx,omitempty"`
+	UploadURL   string           `json:"upload_url"`
+	APIToken    string           `json:"api_token,omitempty"`
+	APIScopes   []string         `json:"api_scopes,omitempty"`
+	Result      PostprocessInput `json:"result"`
 }
 
 // PostprocessReply is the factory.postprocess reply payload: the task's final
@@ -154,6 +162,9 @@ type PostprocessReply struct {
 // Validate checks a PreprocessRequest's fields, files and credentials.
 func (r PreprocessRequest) Validate() error {
 	if err := validateProcessHeader(r.TaskID, r.SessionID, r.BuildID, r.Deadline, r.Command, r.Target, r.Platform, r.OS, r.UploadURL); err != nil {
+		return err
+	}
+	if err := validateTaskAPI(r.OperationID, r.APIToken, r.APIScopes); err != nil {
 		return err
 	}
 	for id, f := range r.Files {
@@ -278,6 +289,9 @@ func (p PostprocessInput) Validate() error {
 // Validate checks a PostprocessRequest's fields, ctx size and result input.
 func (r PostprocessRequest) Validate() error {
 	if err := validateProcessHeader(r.TaskID, r.SessionID, r.BuildID, r.Deadline, r.Command, r.Target, r.Platform, r.OS, r.UploadURL); err != nil {
+		return err
+	}
+	if err := validateTaskAPI(r.OperationID, r.APIToken, r.APIScopes); err != nil {
 		return err
 	}
 	if len(r.Ctx) > MaxProcessCtx {

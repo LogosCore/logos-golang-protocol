@@ -114,8 +114,9 @@ const (
 // makes one call about a task at a time, numbered (Seq), and keeps the
 // factory's Ctx between them, so any instance may answer.
 type ComposeRequest struct {
-	TaskID    string `json:"task_id"`
-	SessionID string `json:"session_id"`
+	TaskID      string `json:"task_id"`
+	OperationID string `json:"operation_id,omitempty"`
+	SessionID   string `json:"session_id"`
 	// BuildID is the session's build.
 	BuildID string `json:"build_id"`
 	// Seq is the call's number for the task, from 1. A call sent again (its
@@ -133,10 +134,12 @@ type ComposeRequest struct {
 	// Actor is who queued the task, as a build's; nil for a task core queued
 	// itself (an action it runs on its own).
 	Actor *Actor `json:"actor,omitempty"`
-	// Platform is the build's (windows/amd64), OS the os the session's minion
-	// gave in its hello.
+	// Target and Platform are the build's; OS and Arch are what the session's
+	// minion gave in its hello.
+	Target   string `json:"target,omitempty"`
 	Platform string `json:"platform"`
 	OS       string `json:"os"`
+	Arch     string `json:"arch,omitempty"`
 	// Commands are the session's build's commands, by id: a subtask can run
 	// those of them the command uses.
 	Commands []string `json:"commands"`
@@ -155,6 +158,10 @@ type ComposeRequest struct {
 	// (HeaderFileName). Core answers with the file's id, size and SHA-256;
 	// the file is the task's, kept as an operator's task file is.
 	UploadURL string `json:"upload_url"`
+	// APIToken and APIScopes are present when the command declares api_scopes
+	// and at least one scope is granted.
+	APIToken  string   `json:"api_token,omitempty"`
+	APIScopes []string `json:"api_scopes,omitempty"`
 	// End is what ended, for ComposeEnded.
 	End *ComposeEnd `json:"end,omitempty"`
 	// Ends are, for ComposeStopped, every end the factory had not heard of,
@@ -308,6 +315,11 @@ func (r ComposeRequest) Validate() error {
 		return fmt.Errorf("ctx longer than %d bytes", MaxComposeCtx)
 	case !IsLink(r.UploadURL):
 		return fmt.Errorf("upload_url must be a link")
+	case r.Target != "" && !targetIDPattern.MatchString(r.Target):
+		return fmt.Errorf("target must match %s", targetIDPattern)
+	}
+	if err := validateTaskAPI(r.OperationID, r.APIToken, r.APIScopes); err != nil {
+		return err
 	}
 	if err := validateBuildID(r.BuildID); err != nil {
 		return err
