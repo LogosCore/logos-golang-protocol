@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/netip"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -25,7 +26,7 @@ import (
 // other way: the minion listens on its host, says where with a
 // tunnel_listen, and opens a stream for each connection that comes there;
 // core connects each to the task's destination, which the minion never
-// learns, or reads a SOCKS request from it. A UDP one listens for
+// learns. A UDP one listens for
 // datagrams: a stream for each address they come from (a udp tunnel
 // naming it), its datagrams going as tunnel_datagram items, core sending
 // them on from a socket of the stream's own, and the stream ending once it
@@ -398,26 +399,106 @@ var ErrTunnelUnsupported = errors.New("tunnel: a key this version does not know"
 // (Answerable: a tunnel_reply, TunnelUnsupported) rather than with an
 // err.
 func ReadTunnel(raw cbor.RawMessage) (TunnelItem, error) {
-	var keys map[int]cbor.RawMessage
-	if err := UnmarshalCBOR(raw, &keys); err != nil {
+	if allTunnelKeysKnown(raw) {
+		var it TunnelItem
+		if err := UnmarshalCBOR(raw, &it); err == nil {
+			return it, it.Validate()
+		}
+	}
+	var empty struct{}
+	if err := UnmarshalCBOR(raw, &empty); err != nil {
 		return TunnelItem{}, fmt.Errorf("tunnel: %w", err)
 	}
-	var head struct {
-		Task   []byte `cbor:"1,keyasint"`
-		Stream uint64 `cbor:"2,keyasint"`
+	// cborDec allows null into a struct; a tunnel item is a map.
+	if major, _, _, ok := cborHeadVal(raw); !ok || major != 5 {
+		return TunnelItem{}, errors.New("tunnel: not a CBOR map")
 	}
-	_ = UnmarshalCBOR(raw, &head)
-	part := TunnelItem{T: ItemTunnel, Task: head.Task, Stream: head.Stream}
-	for k := range keys {
-		if k < 0 || k > tunnelKeys {
-			return part, fmt.Errorf("%w (key %d)", ErrTunnelUnsupported, k)
-		}
+	part := tunnelAnswerHead(raw)
+	if key, unknown := unknownTunnelKey(raw); unknown {
+		return part, fmt.Errorf("%w (key %s)", ErrTunnelUnsupported, key)
 	}
 	var it TunnelItem
 	if err := UnmarshalCBOR(raw, &it); err != nil {
 		return part, fmt.Errorf("tunnel: %w", err)
 	}
 	return it, it.Validate()
+}
+
+// allTunnelKeysKnown reports whether raw is a map within the message limit
+// whose keys are all 0..tunnelKeys, with no allocations.
+func allTunnelKeysKnown(raw []byte) bool {
+	if len(raw) > MaxMinionMessageSize {
+		return false
+	}
+	major, pairs, pos, ok := cborHeadVal(raw)
+	if !ok || major != 5 || pairs > tunnelKeys+1 {
+		return false
+	}
+	for range pairs {
+		kmaj, kval, klen, kok := cborHeadVal(raw[pos:])
+		if !kok || kmaj != 0 || kval > tunnelKeys {
+			return false
+		}
+		pos += klen
+		vn, vok := skipCBOR(raw[pos:], 1)
+		if !vok {
+			return false
+		}
+		pos += vn
+	}
+	return pos == len(raw)
+}
+
+// unknownTunnelKey finds the first top-level key of raw outside 0..tunnelKeys
+// (a number past this version's, negative, or another CBOR key type).
+func unknownTunnelKey(raw []byte) (string, bool) {
+	major, pairs, pos, ok := cborHeadVal(raw)
+	if !ok || major != 5 {
+		return "", false
+	}
+	for range pairs {
+		kmaj, kval, klen, kok := cborHeadVal(raw[pos:])
+		if !kok {
+			return "", false
+		}
+		if kmaj != 0 || kval > tunnelKeys {
+			switch kmaj {
+			case 0:
+				return strconv.FormatUint(kval, 10), true
+			case 1:
+				if kval < math.MaxInt64 {
+					return "-" + strconv.FormatUint(kval+1, 10), true
+				}
+				return "negative", true
+			case 3:
+				if kval <= uint64(len(raw)-(pos+klen)) {
+					return strconv.Quote(string(raw[pos+klen : pos+klen+int(kval)])), true
+				}
+			}
+			return fmt.Sprintf("major %d", kmaj), true
+		}
+		pos += klen
+		vn, vok := skipCBOR(raw[pos:], 1)
+		if !vok {
+			return "", false
+		}
+		pos += vn
+	}
+	return "", false
+}
+
+// tunnelAnswerHead reads Task and Stream independently so a wrong type on
+// another field never hides an answerable open.
+func tunnelAnswerHead(raw []byte) TunnelItem {
+	var t struct {
+		Task []byte `cbor:"1,keyasint"`
+	}
+	var s struct {
+		Stream uint64 `cbor:"2,keyasint"`
+	}
+	_ = cborDec.Unmarshal(raw, &t)
+	_ = cborDec.Unmarshal(raw, &s)
+	return TunnelItem{T: ItemTunnel, Task: t.Task, Stream: s.Stream}
 }
 
 // Answerable reports whether a tunnel_reply can answer the open: its task
@@ -500,11 +581,11 @@ func (r TunnelReplyItem) Validate() error {
 	if err := tunnelStream("tunnel_reply", r.Task, r.Stream); err != nil {
 		return err
 	}
-	switch {
-	case r.Result < 0:
+	if r.Result < 0 {
 		return errors.New("tunnel_reply: result is 0 (open) or why not")
-	case len(r.Bound) > MaxTunnelBound:
-		return fmt.Errorf("tunnel_reply: bound is %d bytes at most", MaxTunnelBound)
+	}
+	if err := tunnelBound("tunnel_reply", r.Bound); err != nil {
+		return err
 	}
 	if err := tunnelMsg("tunnel_reply", r.Msg); err != nil {
 		return err
@@ -683,8 +764,8 @@ func (l TunnelListenItem) Validate() error {
 	if len(l.Task) != 16 {
 		return errors.New("tunnel_listen: task is 16 bytes")
 	}
-	if len(l.Bound) > MaxTunnelBound {
-		return fmt.Errorf("tunnel_listen: bound is %d bytes at most", MaxTunnelBound)
+	if err := tunnelBound("tunnel_listen", l.Bound); err != nil {
+		return err
 	}
 	if host, port, err := net.SplitHostPort(l.Bound); err != nil || host == "" || port == "" {
 		return errors.New("tunnel_listen: bound is the address it listens at, ip:port")
@@ -820,6 +901,21 @@ func tunnelPeer(item, host string, port uint64) error {
 func tunnelRoom(item string, room *uint64) error {
 	if room != nil && *room > MaxTunnelRoom {
 		return fmt.Errorf("%s: room is %d bytes at most", item, MaxTunnelRoom)
+	}
+	return nil
+}
+
+func tunnelBound(item, bound string) error {
+	switch {
+	case len(bound) > MaxTunnelBound:
+		return fmt.Errorf("%s: bound is %d bytes at most", item, MaxTunnelBound)
+	case !utf8.ValidString(bound):
+		return fmt.Errorf("%s: bound is UTF-8", item)
+	}
+	for _, r := range bound {
+		if r < 0x20 || r == 0x7f {
+			return fmt.Errorf("%s: bound has a control character", item)
+		}
 	}
 	return nil
 }

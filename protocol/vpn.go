@@ -154,6 +154,9 @@ func ReadVPNFrame(b []byte) ([]cbor.RawMessage, error) {
 	if len(b) > MaxVPNFrame {
 		return nil, fmt.Errorf("vpn frame: %d bytes at most", MaxVPNFrame)
 	}
+	if major, count, _, ok := cborHeadVal(b); ok && major == 4 && count > MaxVPNFrameItems {
+		return nil, fmt.Errorf("vpn frame: %d items at most", MaxVPNFrameItems)
+	}
 	var items []cbor.RawMessage
 	if err := UnmarshalCBOR(b, &items); err != nil {
 		return nil, fmt.Errorf("vpn frame: %w", err)

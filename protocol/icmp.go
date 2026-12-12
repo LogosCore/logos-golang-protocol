@@ -117,10 +117,20 @@ func ReadICMP(data []byte, v6 bool) (ICMPMessage, error) {
 // quotes (its header alone). IPv4's checksum is filled in; ICMPv6's is 0.
 func (m ICMPMessage) Bytes(v6 bool) []byte {
 	var b []byte
-	if m.Quoted != nil {
+	switch {
+	case m.Quoted != nil && m.Quoted.Quoted == nil:
+		b = make([]byte, 16)
+		q := m.Quoted
+		b[8], b[9] = byte(q.Type), byte(q.Code)
+		binary.BigEndian.PutUint16(b[12:], q.ID)
+		binary.BigEndian.PutUint16(b[14:], q.Seq)
+		if !v6 {
+			binary.BigEndian.PutUint16(b[10:], icmpChecksum2(b[8:16], q.Payload))
+		}
+	case m.Quoted != nil:
 		b = make([]byte, 8, 16)
 		b = append(b, m.Quoted.Bytes(v6)[:8]...)
-	} else {
+	default:
 		b = make([]byte, 8, 8+len(m.Payload))
 		binary.BigEndian.PutUint16(b[4:], m.ID)
 		binary.BigEndian.PutUint16(b[6:], m.Seq)
@@ -135,13 +145,31 @@ func (m ICMPMessage) Bytes(v6 bool) []byte {
 
 // ICMPChecksum is the Internet checksum (RFC 1071) of b: IPv4's ICMP header
 // checksum when b is the message with its checksum 0.
-func ICMPChecksum(b []byte) uint16 {
+func ICMPChecksum(b []byte) uint16 { return icmpChecksum2(b, nil) }
+
+func icmpChecksum2(head, tail []byte) uint16 {
 	var sum uint32
-	for i := 0; i+1 < len(b); i += 2 {
-		sum += uint32(binary.BigEndian.Uint16(b[i:]))
+	odd := false
+	var carry byte
+	for _, part := range [2][]byte{head, tail} {
+		if len(part) == 0 {
+			continue
+		}
+		if odd {
+			sum += uint32(carry)<<8 | uint32(part[0])
+			part = part[1:]
+			odd = false
+		}
+		for i := 0; i+1 < len(part); i += 2 {
+			sum += uint32(binary.BigEndian.Uint16(part[i:]))
+		}
+		if len(part)%2 == 1 {
+			carry = part[len(part)-1]
+			odd = true
+		}
 	}
-	if len(b)%2 == 1 {
-		sum += uint32(b[len(b)-1]) << 8
+	if odd {
+		sum += uint32(carry) << 8
 	}
 	for sum>>16 != 0 {
 		sum = sum&0xffff + sum>>16

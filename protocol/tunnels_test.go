@@ -54,6 +54,8 @@ func TestTunnelItems(t *testing.T) {
 		"udp, a port alone":         TunnelItem{T: ItemTunnel, Task: task, Stream: 1, Port: 53, UDP: true},
 		"reply, negative result":    TunnelReplyItem{T: ItemTunnelReply, Task: task, Stream: 1, Result: -1},
 		"reply, long bound":         TunnelReplyItem{T: ItemTunnelReply, Task: task, Stream: 1, Bound: strings.Repeat("1", MaxTunnelBound+1)},
+		"reply, control in bound":   TunnelReplyItem{T: ItemTunnelReply, Task: task, Stream: 1, Bound: "10.0.0.1\n:80"},
+		"reply, bound not UTF-8":    TunnelReplyItem{T: ItemTunnelReply, Task: task, Stream: 1, Bound: "\xff:80"},
 		"reply, long msg":           TunnelReplyItem{T: ItemTunnelReply, Task: task, Stream: 1, Result: 6, Msg: strings.Repeat("m", MaxTunnelMsg+1)},
 		"reply, stream 0":           TunnelReplyItem{T: ItemTunnelReply, Task: task},
 		"data, nothing":             TunnelDataItem{T: ItemTunnelData, Task: task, Stream: 1, Off: 3},
@@ -485,10 +487,27 @@ func TestReadTunnel(t *testing.T) {
 	if err != nil || it.Host != "10.0.0.5" || it.Port != 445 || TunnelRoom(it.Room) != 1024 || !it.Answerable() {
 		t.Errorf("an open: %+v %v", it, err)
 	}
-	// A later version's keys (14, 15).
+	// A later version's keys (14, 15), a key past 32-bit int, a negative key,
+	// or a text key: each is unsupported and still answerable.
 	it, err = ReadTunnel(enc(map[int]any{0: ItemTunnel, 1: task, 2: 4, 3: "10.0.0.5", 4: 443, 14: true, 15: "x"}))
 	if !errors.Is(err, ErrTunnelUnsupported) || !it.Answerable() || it.Stream != 4 || it.Host != "" {
 		t.Errorf("a later open: %+v %v", it, err)
+	}
+	for name, m := range map[string]any{
+		"uint64 key past int32": map[uint64]any{0: uint64(ItemTunnel), 1: task, 2: uint64(8), 3: "10.0.0.5", 4: uint64(443), 1 << 40: true},
+		"negative key":          map[int]any{0: ItemTunnel, 1: task, 2: 9, -1: true},
+		"text key":              map[any]any{0: ItemTunnel, 1: task, 2: 10, "future": "yes"},
+	} {
+		raw, mErr := MarshalCBOR(m)
+		if mErr != nil {
+			t.Fatalf("%s marshal: %v", name, mErr)
+		}
+		if got, rErr := ReadTunnel(raw); !errors.Is(rErr, ErrTunnelUnsupported) || !got.Answerable() {
+			t.Errorf("%s: %+v %v", name, got, rErr)
+		}
+	}
+	if got, rErr := ReadTunnel([]byte{0xf6}); rErr == nil || got.Answerable() {
+		t.Errorf("null read as a tunnel: %+v %v", got, rErr)
 	}
 	// One that names a path, no host: it does not validate, and is
 	// answered.
@@ -526,6 +545,8 @@ func TestTunnelListen(t *testing.T) {
 		{TunnelListenItem{T: ItemTunnelListen, Task: id[:4], Bound: "0.0.0.0:8080"}, "16 bytes"},
 		{TunnelListenItem{T: ItemTunnelListen, Task: id}, "ip:port"},
 		{TunnelListenItem{T: ItemTunnelListen, Task: id, Bound: "0.0.0.0"}, "ip:port"},
+		{TunnelListenItem{T: ItemTunnelListen, Task: id, Bound: "0.0.0.0\r\n:8080"}, "control"},
+		{TunnelListenItem{T: ItemTunnelListen, Task: id, Bound: "\xff:8080"}, "UTF-8"},
 		{TunnelListenItem{T: ItemTunnelListen, Task: id, Bound: strings.Repeat("1", MaxTunnelBound) + ":1"}, "at most"},
 	} {
 		err := c.it.Validate()
@@ -780,5 +801,97 @@ func TestDesktopFronts(t *testing.T) {
 	}
 	if DesktopPort(FrontRDP) != 3389 || DesktopPort(FrontVNC) != 5900 || DesktopPort(FrontSSH) != 22 || DesktopPort(FrontTelnet) != 23 {
 		t.Error("ports")
+	}
+}
+
+func BenchmarkReadTunnel(b *testing.B) {
+	task := bytes.Repeat([]byte{7}, 16)
+	room := uint64(DefaultTunnelRoom)
+	raw, err := MarshalCBOR(TunnelItem{T: ItemTunnel, Task: task, Stream: 42, Host: "dc01.corp.local", Port: 445, Room: &room, Source: "10.0.0.7"})
+	if err != nil {
+		b.Fatal(err)
+	}
+	b.ReportAllocs()
+	for b.Loop() {
+		if _, err := ReadTunnel(raw); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
+func BenchmarkItemTypeTunnelData(b *testing.B) {
+	task := bytes.Repeat([]byte{7}, 16)
+	raw, err := MarshalCBOR(TunnelDataItem{T: ItemTunnelData, Task: task, Stream: 5, Off: 128 << 10, Data: make([]byte, MaxTunnelData)})
+	if err != nil {
+		b.Fatal(err)
+	}
+	b.ReportAllocs()
+	for b.Loop() {
+		if ItemType(raw) != ItemTunnelData {
+			b.Fatal("wrong type")
+		}
+	}
+}
+
+func BenchmarkICMPQuotedBytes(b *testing.B) {
+	echo := ICMPMessage{Type: ICMPEchoRequest, ID: 0x1234, Seq: 7, Payload: make([]byte, 56)}
+	unreach := ICMPMessage{Type: ICMPDestUnreachable, Code: ICMPHostUnreachable, Quoted: &echo}
+	b.ReportAllocs()
+	for b.Loop() {
+		_ = unreach.Bytes(false)
+	}
+}
+
+func TestItemTypeFastMatchesCBORDec(t *testing.T) {
+	ref := func(raw []byte) int {
+		var head struct {
+			T int `cbor:"0,keyasint"`
+		}
+		if err := cborDec.Unmarshal(raw, &head); err != nil {
+			return 0
+		}
+		return head.T
+	}
+	task := bytes.Repeat([]byte{7}, 16)
+	dataItem, _ := MarshalCBOR(TunnelDataItem{T: ItemTunnelData, Task: task, Stream: 5, Off: 64, Data: make([]byte, 4096), EOF: true})
+	procItem, _ := MarshalCBOR(TunnelItem{T: ItemTunnel, Task: task, Stream: 1, Kind: TunnelKindProcess, Path: "sh", Args: []string{"-c", "id"}})
+	helloItem, _ := MarshalCBOR(HelloItem{T: ItemHello, PID: 1, OS: "linux", Arch: "amd64", X: map[string]any{"k": "v"}})
+
+	cases := [][]byte{
+		nil,
+		{},
+		{0xf6},                               // null
+		{0x82, 0x00, 0x17},                   // array, not map
+		{0xbf, 0x00, 0x17, 0xff},             // indefinite map
+		{0xa1, 0x00, 0x17},                   // {0: 23}
+		{0xa2, 0x01, 0xf5, 0x00, 0x18, 0x17}, // key 0 second, 2-byte uint
+		{0xa2, 0x00, 0x17, 0x01, 0xf4},       // bool false
+		{0xa2, 0x00, 0x17, 0x01, 0xf6},       // null value
+		{0xa2, 0x00, 0x17, 0x01, 0xf7},       // forbidden undefined
+		{0xa2, 0x00, 0x17, 0x01, 0xf8, 0x20}, // forbidden 1-byte simple
+		{0xa2, 0x00, 0x17, 0x01, 0xf9, 0x3c, 0x00},       // float16
+		{0xa2, 0x00, 0x17, 0x01, 0xc0, 0x01},             // forbidden CBOR tag
+		{0xa2, 0x00, 0x17, 0x00, 0x17},                   // duplicate key 0
+		{0xa3, 0x00, 0x17, 0x01, 0x01, 0x18, 0x01, 0x02}, // duplicate key 1 (non-canonical)
+		{0xa2, 0x00, 0x17, 0x03, 0x62, 0xff, 0xfe},       // invalid UTF-8 text
+		{0xa2, 0x00, 0x17, 0x04, 0x45, 1, 2},             // truncated byte string
+		append(append([]byte{}, dataItem...), 0x00),      // trailing byte
+		{0xa2, 0x00, 0x17, 0x18, 0x50, 0x01},             // key >= 64 (fallback)
+		{0xa2, 0x00, 0x20, 0x01, 0x02},                   // negative T (fallback)
+		dataItem,
+		procItem,
+		helloItem,
+	}
+	for i, raw := range cases {
+		if got, want := ItemType(raw), ref(raw); got != want {
+			t.Errorf("case %d (%x): ItemType = %d, ref = %d", i, raw, got, want)
+		}
+	}
+	if allocs := testing.AllocsPerRun(100, func() {
+		if ItemType(dataItem) != ItemTunnelData {
+			t.Fatal("type")
+		}
+	}); allocs != 0 {
+		t.Errorf("ItemType(TunnelDataItem) allocs = %v, want 0", allocs)
 	}
 }

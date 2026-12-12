@@ -6,6 +6,7 @@ import (
 	"crypto/rsa"
 	"crypto/sha256"
 	"crypto/x509"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"math"
@@ -921,6 +922,9 @@ func UnmarshalCBOR(data []byte, v any) error {
 
 // ItemType is the type of an item (its key 0), 0 when it has none.
 func ItemType(item cbor.RawMessage) int {
+	if t, ok := fastItemType(item); ok {
+		return t
+	}
 	var head struct {
 		T int `cbor:"0,keyasint"`
 	}
@@ -928,6 +932,169 @@ func ItemType(item cbor.RawMessage) int {
 		return 0
 	}
 	return head.T
+}
+
+// cborHeadVal reads one definite-length CBOR head: its major type, its
+// argument and the head's length in bytes; false for an empty or truncated
+// head, an indefinite length or a reserved additional info.
+func cborHeadVal(b []byte) (major byte, val uint64, headLen int, ok bool) {
+	if len(b) == 0 {
+		return 0, 0, 0, false
+	}
+	major = b[0] >> 5
+	ai := b[0] & 0x1f
+	switch {
+	case ai < 24:
+		return major, uint64(ai), 1, true
+	case ai == 24:
+		if len(b) < 2 {
+			return 0, 0, 0, false
+		}
+		return major, uint64(b[1]), 2, true
+	case ai == 25:
+		if len(b) < 3 {
+			return 0, 0, 0, false
+		}
+		return major, uint64(binary.BigEndian.Uint16(b[1:3])), 3, true
+	case ai == 26:
+		if len(b) < 5 {
+			return 0, 0, 0, false
+		}
+		return major, uint64(binary.BigEndian.Uint32(b[1:5])), 5, true
+	case ai == 27:
+		if len(b) < 9 {
+			return 0, 0, 0, false
+		}
+		return major, binary.BigEndian.Uint64(b[1:9]), 9, true
+	}
+	return 0, 0, 0, false
+}
+
+// fastItemType reads an item's key 0 without allocating when the item is a
+// flat CBOR map keyed by 0..63, checking the formats' rules (each key once,
+// UTF-8 text, allowed simple values, no tags, no trailing bytes); ok is
+// false when nested containers or wider keys need cborDec.
+func fastItemType(b []byte) (int, bool) {
+	major, pairs, pos, ok := cborHeadVal(b)
+	if !ok || major != 5 {
+		return 0, true
+	}
+	if pairs > 64 {
+		return 0, false
+	}
+	var seen uint64
+	t := 0
+	for range pairs {
+		kmaj, kval, klen, kok := cborHeadVal(b[pos:])
+		if !kok {
+			return 0, true
+		}
+		if kmaj != 0 || kval >= 64 {
+			return 0, false
+		}
+		bit := uint64(1) << kval
+		if seen&bit != 0 {
+			return 0, true
+		}
+		seen |= bit
+		pos += klen
+
+		vmaj, vval, vlen, vok := cborHeadVal(b[pos:])
+		if !vok {
+			return 0, true
+		}
+		if kval == 0 {
+			if vmaj != 0 || vval > math.MaxInt32 {
+				return 0, false
+			}
+			t = int(vval)
+			pos += vlen
+			continue
+		}
+		switch vmaj {
+		case 0, 1:
+			pos += vlen
+		case 2, 3:
+			pos += vlen
+			if vval > uint64(len(b)-pos) {
+				return 0, true
+			}
+			pos += int(vval)
+		case 4, 5:
+			return 0, false
+		case 6:
+			return 0, true
+		case 7:
+			switch b[pos] & 0x1f {
+			case 20, 21, 22, 25, 26, 27:
+				pos += vlen
+			default:
+				return 0, true
+			}
+		}
+	}
+	if pos != len(b) {
+		return 0, true
+	}
+	return t, true
+}
+
+// skipCBOR steps past one definite-length CBOR value within the formats'
+// nesting and element bounds.
+func skipCBOR(b []byte, depth int) (int, bool) {
+	if depth > maxMinionNesting {
+		return 0, false
+	}
+	major, val, pos, ok := cborHeadVal(b)
+	if !ok {
+		return 0, false
+	}
+	switch major {
+	case 0, 1:
+		return pos, true
+	case 2, 3:
+		if val > uint64(len(b)-pos) {
+			return 0, false
+		}
+		return pos + int(val), true
+	case 4:
+		if val > MaxMinionNestedElements {
+			return 0, false
+		}
+		for range val {
+			n, ok := skipCBOR(b[pos:], depth+1)
+			if !ok {
+				return 0, false
+			}
+			pos += n
+		}
+		return pos, true
+	case 5:
+		if val > MaxMinionNestedElements {
+			return 0, false
+		}
+		for range val {
+			kn, kok := skipCBOR(b[pos:], depth+1)
+			if !kok {
+				return 0, false
+			}
+			pos += kn
+			vn, vok := skipCBOR(b[pos:], depth+1)
+			if !vok {
+				return 0, false
+			}
+			pos += vn
+		}
+		return pos, true
+	case 6:
+		return 0, false
+	case 7:
+		switch b[0] & 0x1f {
+		case 20, 21, 22, 25, 26, 27:
+			return pos, true
+		}
+	}
+	return 0, false
 }
 
 // NewMessageID is a fresh random message id.

@@ -139,6 +139,12 @@ func TestICMPMessages(t *testing.T) {
 	if len(b) != 16 || ICMPChecksum(b) != 0 {
 		t.Errorf("an unreachable: % x", b)
 	}
+	oddEcho := ICMPMessage{Type: ICMPEchoRequest, ID: 0x4321, Seq: 9, Payload: []byte("abcdefghi")}
+	oddUnreach := ICMPMessage{Type: ICMPTimeExceeded, Code: 0, Quoted: &oddEcho}
+	oddBytes := oddUnreach.Bytes(false)
+	if len(oddBytes) != 16 || ICMPChecksum(oddBytes) != 0 || !bytes.Equal(oddBytes[8:16], oddEcho.Bytes(false)[:8]) {
+		t.Errorf("an odd-payload quoted echo: % x", oddBytes)
+	}
 	got, err = ReadICMP(b, false)
 	if err != nil || !got.IsError(false) || got.Code != 1 || got.Quoted == nil || got.Quoted.Seq != 7 || got.Quoted.ID != 0x1234 {
 		t.Errorf("an unreachable read back: %+v %v", got, err)
@@ -194,6 +200,19 @@ func TestVPNLink(t *testing.T) {
 	}
 	if _, err := ReadVPNFrame([]byte{0xa1, 0x00, 0x01}); err == nil {
 		t.Error("a map read as a frame")
+	}
+	// An oversized array header is rejected before allocating its slice.
+	hugeArray := append([]byte{0x99, 0x80, 0x00}, bytes.Repeat([]byte{0x00}, 32768)...)
+	res := testing.Benchmark(func(b *testing.B) {
+		b.ReportAllocs()
+		for b.Loop() {
+			if _, err := ReadVPNFrame(hugeArray); err == nil {
+				b.Fatal("oversized array accepted")
+			}
+		}
+	})
+	if got := res.AllocedBytesPerOp(); got > 256 {
+		t.Errorf("ReadVPNFrame oversized array allocated %d B/op, want <= 256", got)
 	}
 	hello := VPNHello{Link: VPNLink, Version: "v0.1.0", OS: "linux", Arch: "amd64", Machine: "kali",
 		Instance: "00112233445566778899aabbccddeeff"}
