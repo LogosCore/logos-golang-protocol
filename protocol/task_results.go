@@ -39,6 +39,12 @@ const (
 	// ResultVolumes is the host's volumes (Volumes): its drives, the file
 	// systems it has mounted, each with where its files are.
 	ResultVolumes = "volumes"
+	// ResultRegKey is one Windows registry key's subkeys and values (RegKey).
+	ResultRegKey = "reg_key"
+	// ResultRegWalk is a walk or host-side search over a Windows registry
+	// subtree (RegWalk): its key listings go to core as they come
+	// (ResultItem.Reg), the data says where it stands.
+	ResultRegWalk = "reg_walk"
 	// ResultScreenshot is a picture of the host's screen (Screenshot): the
 	// minion sends it as a file with a name and no path, core keeps it as a
 	// download's, and the data says which picture.
@@ -94,6 +100,27 @@ const (
 	// command's result is a ResultVolumes. The file browser runs it for a
 	// machine's roots (a Windows host's drives).
 	ActionListVolumes = "list_volumes"
+	// ActionListRegKey lists one Windows registry key's subkeys and values:
+	// core gives path; the command's result is ResultRegKey.
+	ActionListRegKey = "list_reg_key"
+	// ActionWalkReg walks a Windows registry key and the keys under it:
+	// core gives path; the command's result is ResultRegWalk.
+	ActionWalkReg = "walk_reg"
+	// ActionSearchReg searches a Windows registry subtree on the host: core
+	// gives path and query; the command's result is ResultRegWalk.
+	ActionSearchReg = "search_reg"
+	// ActionCreateRegKey creates a Windows registry key: core gives path;
+	// no result.
+	ActionCreateRegKey = "create_reg_key"
+	// ActionDeleteRegKey deletes a Windows registry key: core gives path
+	// and recursive; no result.
+	ActionDeleteRegKey = "delete_reg_key"
+	// ActionSetRegValue sets a value on a Windows registry key: core gives
+	// path, name and value (FormatRegValue); no result.
+	ActionSetRegValue = "set_reg_value"
+	// ActionDeleteRegValue deletes a value from a Windows registry key:
+	// core gives path and name; no result.
+	ActionDeleteRegValue = "delete_reg_value"
 	// ActionListProcesses lists the host's processes: core gives nothing; the
 	// command's result is a ResultProcessList. A process list's Refresh runs
 	// it.
@@ -482,6 +509,8 @@ var results = map[string]bool{
 	ResultFileStream:    true,
 	ResultDirWalk:       true,
 	ResultVolumes:       true,
+	ResultRegKey:        true,
+	ResultRegWalk:       true,
 	ResultScreenshot:    true,
 	ResultProcessList:   true,
 	ResultTable:         true,
@@ -531,6 +560,13 @@ var actions = map[string]CommandAction{
 	ActionDeletePath:       {Params: map[string]FieldType{"path": FieldString, "recursive": FieldBool}},
 	ActionWalkDir:          {Params: map[string]FieldType{"path": FieldString}, Result: ResultDirWalk},
 	ActionListVolumes:      {Result: ResultVolumes},
+	ActionListRegKey:       {Params: map[string]FieldType{"path": FieldString}, Result: ResultRegKey},
+	ActionWalkReg:          {Params: map[string]FieldType{"path": FieldString}, Result: ResultRegWalk},
+	ActionSearchReg:        {Params: map[string]FieldType{"path": FieldString, "query": FieldString}, Result: ResultRegWalk},
+	ActionCreateRegKey:     {Params: map[string]FieldType{"path": FieldString}},
+	ActionDeleteRegKey:     {Params: map[string]FieldType{"path": FieldString, "recursive": FieldBool}},
+	ActionSetRegValue:      {Params: map[string]FieldType{"path": FieldString, "name": FieldString, "value": FieldStructured}},
+	ActionDeleteRegValue:   {Params: map[string]FieldType{"path": FieldString, "name": FieldString}},
 	ActionListProcesses:    {Result: ResultProcessList},
 	ActionKillProcess:      {Params: map[string]FieldType{"pid": FieldInt, "started": FieldInt, "force": FieldBool}},
 	ActionSwitchConnection: {Params: map[string]FieldType{"conn": FieldInt}},

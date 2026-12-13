@@ -668,6 +668,9 @@ type ResultItem struct {
 	// minion writes it (MaxTransferCtx): core answers with a resume giving
 	// it back, so a minion that keeps nothing goes on from there.
 	Ctx []byte `cbor:"10,keyasint,omitempty"`
+	// Reg is what the task saw of a Windows host's registry: registry
+	// listings, in pieces (RegPieceWire), beside or instead of out and data.
+	Reg []RegPieceWire `cbor:"11,keyasint,omitempty"`
 }
 
 // Validate checks the task id, and ok and exit against done.
@@ -689,6 +692,11 @@ func (r ResultItem) Validate() error {
 		return fmt.Errorf("result: ctx is %d bytes at most", MaxTransferCtx)
 	}
 	for _, p := range r.Ls {
+		if err := p.Validate(); err != nil {
+			return fmt.Errorf("result: %w", err)
+		}
+	}
+	for _, p := range r.Reg {
 		if err := p.Validate(); err != nil {
 			return fmt.Errorf("result: %w", err)
 		}

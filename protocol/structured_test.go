@@ -242,7 +242,7 @@ func TestStructuredConnection(t *testing.T) {
 			t.Errorf("%s: taken", name)
 		}
 	}
-	if fs := StructuredFormats(); len(fs) != 1 || fs[0] != FormatConnection {
+	if fs := StructuredFormats(); len(fs) != 2 || fs[0] != FormatConnection || fs[1] != FormatRegValue {
 		t.Errorf("formats %v", fs)
 	}
 }

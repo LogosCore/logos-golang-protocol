@@ -56,6 +56,17 @@ type dirWalkWire struct {
 	X       map[string]any `cbor:"7,keyasint,omitempty"`
 }
 
+type regWalkWire struct {
+	Root    string         `cbor:"1,keyasint"`
+	Keys    uint64         `cbor:"2,keyasint"`
+	Values  uint64         `cbor:"3,keyasint"`
+	Matches uint64         `cbor:"4,keyasint,omitempty"`
+	Unread  uint64         `cbor:"5,keyasint,omitempty"`
+	Skipped uint64         `cbor:"6,keyasint,omitempty"`
+	Current string         `cbor:"7,keyasint,omitempty"`
+	X       map[string]any `cbor:"8,keyasint,omitempty"`
+}
+
 type volumesWire struct {
 	Sep     string         `cbor:"1,keyasint"`
 	Volumes []volumeWire   `cbor:"2,keyasint,omitempty"`
@@ -352,6 +363,10 @@ func WireResultData(v any) (cbor.RawMessage, error) {
 		v = dirWalkWire(d)
 	case *DirWalk:
 		v = dirWalkWire(*d)
+	case RegWalk:
+		v = regWalkWire(d)
+	case *RegWalk:
+		v = regWalkWire(*d)
 	case Volumes:
 		v = d.wire()
 	case *Volumes:
@@ -390,6 +405,10 @@ func NamedResultData(result string, data cbor.RawMessage) (cbor.RawMessage, erro
 		var w dirWalkWire
 		err = cborDec.Unmarshal(data, &w)
 		named = DirWalk(w)
+	case ResultRegWalk:
+		var w regWalkWire
+		err = cborDec.Unmarshal(data, &w)
+		named = RegWalk(w)
 	case ResultVolumes:
 		var w volumesWire
 		err = cborDec.Unmarshal(data, &w)

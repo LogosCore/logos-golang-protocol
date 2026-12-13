@@ -2,6 +2,8 @@ package protocol
 
 import (
 	"bytes"
+	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"math"
@@ -36,6 +38,7 @@ const (
 var structuredFormats = map[string]func(any) error{
 	"":               nil,
 	FormatConnection: checkConnectionValue,
+	FormatRegValue:   checkRegValue,
 }
 
 // StructuredFormats are the formats a structured param may name, sorted,
@@ -528,4 +531,203 @@ func equalCBOR(a, b any) bool {
 	ba, ea := canonicalCBOR.Marshal(a)
 	bb, eb := canonicalCBOR.Marshal(b)
 	return ea == nil && eb == nil && bytes.Equal(ba, bb)
+}
+
+// RegValueArg is a FormatRegValue structured value as sent to a minion on
+// the wire (set_reg_value).
+type RegValueArg struct {
+	Type uint64 `cbor:"1,keyasint"`
+	Data any    `cbor:"2,keyasint,omitempty"`
+}
+
+// ArgRegValue reads a FormatRegValue param from a task's wire args.
+func ArgRegValue[K comparable](args map[K]any, key K) (*RegValueArg, error) {
+	var v RegValueArg
+	ok, err := ArgStructured(args, key, &v)
+	if err != nil {
+		return nil, err
+	}
+	if !ok {
+		return nil, nil
+	}
+	return &v, nil
+}
+
+func checkRegValue(v any) error {
+	_, err := ParseRegValueArg(v)
+	return err
+}
+
+// ParseRegValueArg validates a FormatRegValue JSON value ({"type", "data"?})
+// and converts it into its numbered CBOR wire form RegValueArg.
+func ParseRegValueArg(v any) (RegValueArg, error) {
+	m, ok := v.(map[string]any)
+	if !ok {
+		return RegValueArg{}, fmt.Errorf("reg_value must be an object")
+	}
+	for k := range m {
+		if k != "type" && k != "data" {
+			return RegValueArg{}, fmt.Errorf("reg_value has no field %q", k)
+		}
+	}
+	typeName, _ := m["type"].(string)
+	data, hasData := m["data"]
+	switch typeName {
+	case "sz", "expand_sz":
+		code := RegTypeSZ
+		if typeName == "expand_sz" {
+			code = RegTypeExpandSZ
+		}
+		if !hasData {
+			return RegValueArg{Type: code, Data: ""}, nil
+		}
+		s, ok := data.(string)
+		if !ok {
+			return RegValueArg{}, fmt.Errorf("reg_value %s data must be a string", typeName)
+		}
+		if strings.ContainsRune(s, 0) {
+			return RegValueArg{}, fmt.Errorf("reg_value %s data cannot contain NUL", typeName)
+		}
+		return RegValueArg{Type: code, Data: s}, nil
+	case "multi_sz":
+		if !hasData {
+			return RegValueArg{Type: RegTypeMultiSZ, Data: []string{}}, nil
+		}
+		var list []string
+		switch raw := data.(type) {
+		case []string:
+			list = make([]string, len(raw))
+			copy(list, raw)
+		case []any:
+			list = make([]string, len(raw))
+			for i, item := range raw {
+				s, ok := item.(string)
+				if !ok {
+					return RegValueArg{}, fmt.Errorf("reg_value multi_sz[%d] must be a string", i)
+				}
+				list[i] = s
+			}
+		default:
+			return RegValueArg{}, fmt.Errorf("reg_value multi_sz data must be an array of strings")
+		}
+		for i, s := range list {
+			if strings.ContainsRune(s, 0) {
+				return RegValueArg{}, fmt.Errorf("reg_value multi_sz[%d] cannot contain NUL", i)
+			}
+		}
+		return RegValueArg{Type: RegTypeMultiSZ, Data: list}, nil
+	case "dword", "dword_be":
+		code := RegTypeDWORD
+		if typeName == "dword_be" {
+			code = RegTypeDWORDBE
+		}
+		if !hasData {
+			return RegValueArg{}, fmt.Errorf("reg_value %s requires data", typeName)
+		}
+		u, err := parseRegUint(data, 32)
+		if err != nil {
+			return RegValueArg{}, fmt.Errorf("reg_value %s: %w", typeName, err)
+		}
+		return RegValueArg{Type: code, Data: u}, nil
+	case "qword":
+		if !hasData {
+			return RegValueArg{}, fmt.Errorf("reg_value qword requires data")
+		}
+		u, err := parseRegUint(data, 64)
+		if err != nil {
+			return RegValueArg{}, fmt.Errorf("reg_value qword: %w", err)
+		}
+		return RegValueArg{Type: RegTypeQWORD, Data: u}, nil
+	case "binary", "none":
+		code := RegTypeBinary
+		if typeName == "none" {
+			code = RegTypeNone
+		}
+		if !hasData {
+			return RegValueArg{Type: code}, nil
+		}
+		b, err := parseRegBytes(data)
+		if err != nil {
+			return RegValueArg{}, fmt.Errorf("reg_value %s: %w", typeName, err)
+		}
+		return RegValueArg{Type: code, Data: b}, nil
+	default:
+		return RegValueArg{}, fmt.Errorf("reg_value unknown type %q", typeName)
+	}
+}
+
+func parseRegUint(v any, bitSize int) (uint64, error) {
+	switch n := v.(type) {
+	case uint64:
+		if bitSize == 32 && n > math.MaxUint32 {
+			return 0, fmt.Errorf("value %d exceeds uint32", n)
+		}
+		return n, nil
+	case int:
+		if n < 0 {
+			return 0, fmt.Errorf("value %d cannot be negative", n)
+		}
+		u := uint64(n)
+		if bitSize == 32 && u > math.MaxUint32 {
+			return 0, fmt.Errorf("value %d exceeds uint32", u)
+		}
+		return u, nil
+	case int64:
+		if n < 0 {
+			return 0, fmt.Errorf("value %d cannot be negative", n)
+		}
+		u := uint64(n)
+		if bitSize == 32 && u > math.MaxUint32 {
+			return 0, fmt.Errorf("value %d exceeds uint32", u)
+		}
+		return u, nil
+	case float64:
+		if n < 0 || math.IsNaN(n) || math.IsInf(n, 0) || math.Trunc(n) != n {
+			return 0, fmt.Errorf("value %v must be an unsigned integer", n)
+		}
+		if bitSize == 32 && n > math.MaxUint32 {
+			return 0, fmt.Errorf("value %.0f exceeds uint32", n)
+		}
+		if n > float64(math.MaxUint64) {
+			return 0, fmt.Errorf("value exceeds uint64")
+		}
+		return uint64(n), nil
+	case json.Number:
+		return strconv.ParseUint(n.String(), 10, bitSize)
+	case string:
+		if n == "" {
+			return 0, fmt.Errorf("empty integer string")
+		}
+		return strconv.ParseUint(n, 0, bitSize)
+	default:
+		return 0, fmt.Errorf("expected unsigned integer or string, got %T", v)
+	}
+}
+
+func parseRegBytes(v any) ([]byte, error) {
+	switch d := v.(type) {
+	case []byte:
+		return d, nil
+	case string:
+		b, err := hex.DecodeString(d)
+		if err != nil {
+			return nil, fmt.Errorf("invalid hex bytes: %w", err)
+		}
+		return b, nil
+	case map[string]any:
+		if len(d) != 1 {
+			return nil, fmt.Errorf("bytes object must have only $bytes")
+		}
+		s, ok := d["$bytes"].(string)
+		if !ok {
+			return nil, fmt.Errorf("bytes object requires string $bytes")
+		}
+		b, err := base64.StdEncoding.DecodeString(s)
+		if err != nil {
+			return nil, fmt.Errorf("invalid base64 $bytes: %w", err)
+		}
+		return b, nil
+	default:
+		return nil, fmt.Errorf("expected hex string or {$bytes}, got %T", v)
+	}
 }

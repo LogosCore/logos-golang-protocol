@@ -106,6 +106,10 @@ const (
 	// structured param it is a connection itself (structured.go), checked
 	// by core and sent as the minion's numbered form (ConnectionArg).
 	FormatConnection = "connection"
+	// FormatRegValue is a structured Windows registry value ({"type",
+	// "data"}) for set_reg_value, checked by core and sent to the minion as
+	// RegValueArg.
+	FormatRegValue = "reg_value"
 	// FormatMultiline is a string or a secret over several lines, a PEM
 	// key say: the UI edits it in a box of several lines, its line breaks
 	// kept.
