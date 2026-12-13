@@ -241,6 +241,7 @@ func TestResultDataWire(t *testing.T) {
 		ResultDirWalk:      DirWalk{Root: "/", Folders: 3, Entries: 40, Unread: 1, Current: "/usr"},
 		ResultVolumes: Volumes{Sep: "/", Volumes: []Volume{{Path: "/boot", Kind: VolumeFixed, Device: "/dev/sda1", Size: &[]uint64{1 << 30}[0],
 			X: map[string]any{"uuid": "e4"}}}},
+		ResultRegUsers: RegUsers{Users: []RegUser{{SID: "S-1-5-21-1001", User: `CORP\alice`, ProfilePath: `C:\Users\alice`, Loaded: true}}},
 		ResultProcessList: &ProcessList{Sep: `\`, Processes: []Process{{PID: 4242, Name: "explorer.exe", Path: `C:\Windows\explorer.exe`,
 			Integrity: "medium", State: ProcessSleeping, X: map[string]any{"desktop": "Default"}}}},
 		ResultTable: Table{Title: "Accounts", Columns: []TableColumn{{Key: "name", Label: "Name", Type: FieldString},
@@ -283,6 +284,10 @@ func TestResultDataWire(t *testing.T) {
 			if v, err := ReadVolumes(0, named); err != nil || len(v.Volumes) != 1 || v.Volumes[0].Device != "/dev/sda1" ||
 				*v.Volumes[0].Size != 1<<30 || v.Volumes[0].X["uuid"] != "e4" {
 				t.Errorf("volumes: %+v %v", v, err)
+			}
+		case ResultRegUsers:
+			if u, err := ReadRegUsers(0, named); err != nil || len(u.Users) != 1 || u.Users[0].SID != "S-1-5-21-1001" || !u.Users[0].Loaded {
+				t.Errorf("reg_users: %+v %v", u, err)
 			}
 		case ResultProcessList:
 			if l, err := ReadProcessList(0, named); err != nil || len(l.Processes) != 1 || l.Processes[0].PID != 4242 ||

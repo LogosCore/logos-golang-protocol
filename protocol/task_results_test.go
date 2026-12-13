@@ -27,8 +27,8 @@ func TestCommandResultsAndActions(t *testing.T) {
 		c    BuildCommand
 		want string
 	}{
-		"unknown result":    {BuildCommand{ID: "ls", Result: "dir_listng"}, `result "dir_listng" is not one core knows (dir_listing, dir_walk, event_sequence, file_download, file_stream, file_upload, media_stream, process_list, reg_key, reg_walk, screenshot, table, volumes)`},
-		"unknown action":    {BuildCommand{ID: "ls", Action: "list"}, `action "list" is not one core knows (add_connection, create_reg_key, delegate, delete_path, delete_reg_key, delete_reg_value, download_file, edit_connection, kill_process, list_dir, list_processes, list_reg_key, list_volumes, remove_connection, reverse_delegate, reverse_tunnel, search_reg, set_reg_value, stream_file, switch_connection, tunnel, upload_file, upload_stream, walk_dir, walk_reg)`},
+		"unknown result":    {BuildCommand{ID: "ls", Result: "dir_listng"}, `result "dir_listng" is not one core knows (dir_listing, dir_walk, event_sequence, file_download, file_stream, file_upload, media_stream, process_list, reg_key, reg_users, reg_walk, screenshot, table, volumes)`},
+		"unknown action":    {BuildCommand{ID: "ls", Action: "list"}, `action "list" is not one core knows (add_connection, create_reg_key, delegate, delete_path, delete_reg_key, delete_reg_value, download_file, edit_connection, kill_process, list_dir, list_processes, list_reg_key, list_reg_users, list_volumes, remove_connection, reverse_delegate, reverse_tunnel, search_reg, set_reg_value, stream_file, switch_connection, tunnel, upload_file, upload_stream, walk_dir, walk_reg)`},
 		"no path":           {listDir(), `action "list_dir" takes a string param "path"`},
 		"path not a string": {listDir(FieldSpec{Key: "path", Type: FieldInt}), `takes a string param "path"`},
 		"more, no default":  {listDir(path, FieldSpec{Key: "all", Type: FieldBool}), `param "all" needs a default`},

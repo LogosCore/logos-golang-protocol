@@ -53,6 +53,7 @@ func TestRegPieceWireAndNamed(t *testing.T) {
 			Path:     `HKEY_CURRENT_USER\Software\App`,
 			Modified: &mod,
 			SID:      "S-1-5-21-1000",
+			User:     `CORP\alice`,
 			Subkeys:  []RegSubkeyWire{{Name: "Sub", Modified: &mod}},
 			Values: []RegValueWire{
 				{Name: "", Type: RegTypeSZ, Size: &sz, Data: "hello"},
@@ -77,7 +78,7 @@ func TestRegPieceWireAndNamed(t *testing.T) {
 		t.Fatalf("validate: %v", err)
 	}
 	named := back.Reg[0].Named()
-	if named.Path != `HKCU\Software\App` || named.SID != "S-1-5-21-1000" || len(named.Subkeys) != 1 || len(named.Values) != 4 {
+	if named.Path != `HKCU\Software\App` || named.SID != "S-1-5-21-1000" || named.User != `CORP\alice` || len(named.Subkeys) != 1 || len(named.Values) != 4 {
 		t.Fatalf("named: %+v", named)
 	}
 	if named.Values[0].Type != "sz" || named.Values[1].Type != "dword" || !named.Values[2].Truncated {
@@ -91,6 +92,7 @@ func TestRegPieceWireAndNamed(t *testing.T) {
 		"no path on part 0":    {Part: 0},
 		"path on part 1":       {Part: 1, Path: "HKLM"},
 		"sid on part 1":        {Part: 1, SID: "S-1-5-18"},
+		"user on part 1":       {Part: 1, User: `CORP\alice`},
 		"msg without err":      {Part: 0, Path: "HKLM", Last: true, ErrMsg: "x"},
 		"err with subkeys":     {Part: 0, Path: "HKLM", Last: true, Err: ListingErrDenied, Subkeys: []RegSubkeyWire{{Name: "a"}}},
 		"err not last":         {Part: 0, Path: "HKLM", Err: ListingErrDenied},
@@ -105,8 +107,10 @@ func TestRegPieceWireAndNamed(t *testing.T) {
 
 func TestRegKeyAndRegWalkResultData(t *testing.T) {
 	k := RegKey{
-		Path:    `HKEY_LOCAL_MACHINE\SOFTWARE\Test`,
-		Parent:  `HKLM\SOFTWARE`,
+		Path:    `HKEY_CURRENT_USER\SOFTWARE\Test`,
+		Parent:  `HKCU\SOFTWARE`,
+		SID:     "S-1-5-21-1001",
+		User:    `CORP\alice`,
 		Subkeys: []RegSubkey{{Name: "Child"}},
 		Values:  []RegValue{{Name: "", Type: "sz", Data: "ok"}},
 	}
@@ -115,16 +119,16 @@ func TestRegKeyAndRegWalkResultData(t *testing.T) {
 		t.Fatal(err)
 	}
 	gotKey, err := ReadRegKey(0, raw)
-	if err != nil || gotKey.Path != `HKLM\SOFTWARE\Test` || len(gotKey.Subkeys) != 1 || len(gotKey.Values) != 1 {
+	if err != nil || gotKey.Path != `HKCU\SOFTWARE\Test` || gotKey.SID != "S-1-5-21-1001" || gotKey.User != `CORP\alice` || len(gotKey.Subkeys) != 1 || len(gotKey.Values) != 1 {
 		t.Fatalf("ReadRegKey: %+v %v", gotKey, err)
 	}
 
-	w := RegWalk{Root: `HKLM\SOFTWARE`, Keys: 120, Values: 540, Matches: 3, Unread: 1, Current: `HKLM\SOFTWARE\Classes`}
+	w := RegWalk{Root: `HKCU\SOFTWARE`, Keys: 120, Values: 540, Matches: 3, Unread: 1, Current: `HKCU\SOFTWARE\Classes`, SID: "S-1-5-21-1001", User: `CORP\alice`}
 	wire, err := WireResultData(w)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if bytes.Contains(wire, []byte("matches")) || bytes.Contains(wire, []byte("current")) {
+	if bytes.Contains(wire, []byte("matches")) || bytes.Contains(wire, []byte("current")) || bytes.Contains(wire, []byte("sid")) {
 		t.Fatalf("wire names leaked: %x", wire)
 	}
 	named, err := NamedResultData(ResultRegWalk, wire)
@@ -132,38 +136,85 @@ func TestRegKeyAndRegWalkResultData(t *testing.T) {
 		t.Fatal(err)
 	}
 	gotWalk, err := ReadRegWalk(0, named)
-	if err != nil || gotWalk.Keys != 120 || gotWalk.Matches != 3 || gotWalk.Current != `HKLM\SOFTWARE\Classes` {
+	if err != nil || gotWalk.Keys != 120 || gotWalk.Matches != 3 || gotWalk.Current != `HKCU\SOFTWARE\Classes` || gotWalk.SID != "S-1-5-21-1001" || gotWalk.User != `CORP\alice` {
 		t.Fatalf("ReadRegWalk: %+v %v", gotWalk, err)
+	}
+
+	users := RegUsers{
+		Users: []RegUser{
+			{SID: "S-1-5-18", User: `NT AUTHORITY\SYSTEM`, ProfilePath: `C:\Windows\system32\config\systemprofile`, Loaded: true},
+			{SID: "S-1-5-21-1001", User: `CORP\alice`, ProfilePath: `C:\Users\alice`, Loaded: false},
+		},
+	}
+	uWire, err := WireResultData(users)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(uWire, []byte("profile_path")) || bytes.Contains(uWire, []byte("loaded")) {
+		t.Fatalf("wire names leaked: %x", uWire)
+	}
+	uNamed, err := NamedResultData(ResultRegUsers, uWire)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gotUsers, err := ReadRegUsers(0, uNamed)
+	if err != nil || len(gotUsers.Users) != 2 || gotUsers.Users[0].SID != "S-1-5-18" || !gotUsers.Users[0].Loaded || gotUsers.Users[1].Loaded || gotUsers.Users[1].ProfilePath != `C:\Users\alice` {
+		t.Fatalf("ReadRegUsers: %+v %v", gotUsers, err)
+	}
+	badUsers, _ := WireResultData(RegUsers{Users: []RegUser{{User: `CORP\noname`, Loaded: true}}})
+	badNamed, _ := NamedResultData(ResultRegUsers, badUsers)
+	if _, err := ReadRegUsers(0, badNamed); err == nil {
+		t.Fatal("ReadRegUsers: expected error for missing sid")
 	}
 }
 
 func TestRegActionsAndRegValueFormat(t *testing.T) {
 	cmds := []BuildCommand{
-		{ID: "reg_ls", Action: ActionListRegKey, Result: ResultRegKey, Params: []FieldSpec{{Key: "path", Num: 1, Type: FieldString, Required: true}}},
-		{ID: "reg_walk", Action: ActionWalkReg, Result: ResultRegWalk, Params: []FieldSpec{{Key: "path", Num: 1, Type: FieldString, Required: true}}},
+		{ID: "reg_users", Action: ActionListRegUsers, Result: ResultRegUsers},
+		{ID: "reg_ls", Action: ActionListRegKey, Result: ResultRegKey, Params: []FieldSpec{
+			{Key: "path", Num: 1, Type: FieldString, Required: true},
+			{Key: "user", Num: 2, Type: FieldString, Default: ""},
+		}},
+		{ID: "reg_walk", Action: ActionWalkReg, Result: ResultRegWalk, Params: []FieldSpec{
+			{Key: "path", Num: 1, Type: FieldString, Required: true},
+			{Key: "user", Num: 2, Type: FieldString, Default: ""},
+		}},
 		{ID: "reg_find", Action: ActionSearchReg, Result: ResultRegWalk, Params: []FieldSpec{
 			{Key: "path", Num: 1, Type: FieldString, Required: true},
 			{Key: "query", Num: 2, Type: FieldString, Required: true},
+			{Key: "user", Num: 3, Type: FieldString, Default: ""},
 		}},
-		{ID: "reg_mkdir", Action: ActionCreateRegKey, Params: []FieldSpec{{Key: "path", Num: 1, Type: FieldString, Required: true}}},
+		{ID: "reg_mkdir", Action: ActionCreateRegKey, Params: []FieldSpec{
+			{Key: "path", Num: 1, Type: FieldString, Required: true},
+			{Key: "user", Num: 2, Type: FieldString, Default: ""},
+		}},
 		{ID: "reg_rmdir", Action: ActionDeleteRegKey, Params: []FieldSpec{
 			{Key: "path", Num: 1, Type: FieldString, Required: true},
 			{Key: "recursive", Num: 2, Type: FieldBool, Default: false},
+			{Key: "user", Num: 3, Type: FieldString, Default: ""},
 		}},
 		{ID: "reg_set", Action: ActionSetRegValue, Params: []FieldSpec{
 			{Key: "path", Num: 1, Type: FieldString, Required: true},
 			{Key: "name", Num: 2, Type: FieldString, Default: ""},
 			{Key: "value", Num: 3, Type: FieldStructured, Required: true, Format: FormatRegValue},
+			{Key: "user", Num: 4, Type: FieldString, Default: ""},
 		}},
 		{ID: "reg_delval", Action: ActionDeleteRegValue, Params: []FieldSpec{
 			{Key: "path", Num: 1, Type: FieldString, Required: true},
 			{Key: "name", Num: 2, Type: FieldString, Default: ""},
+			{Key: "user", Num: 3, Type: FieldString, Default: ""},
 		}},
 	}
 	for _, c := range cmds {
 		if err := validateBuildCommand(c, nil); err != nil {
 			t.Errorf("%s: %v", c.ID, err)
 		}
+	}
+	if err := validateBuildCommand(BuildCommand{
+		ID: "reg_ls_missing_user", Action: ActionListRegKey, Result: ResultRegKey,
+		Params: []FieldSpec{{Key: "path", Num: 1, Type: FieldString, Required: true}},
+	}, nil); err == nil {
+		t.Error("expected error when list_reg_key omits user param")
 	}
 
 	// Test ParseRegValueArg + ArgRegValue roundtrip.

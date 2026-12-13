@@ -65,6 +65,21 @@ type regWalkWire struct {
 	Skipped uint64         `cbor:"6,keyasint,omitempty"`
 	Current string         `cbor:"7,keyasint,omitempty"`
 	X       map[string]any `cbor:"8,keyasint,omitempty"`
+	SID     string         `cbor:"9,keyasint,omitempty"`
+	User    string         `cbor:"10,keyasint,omitempty"`
+}
+
+type regUsersWire struct {
+	Users []regUserWire  `cbor:"1,keyasint,omitempty"`
+	X     map[string]any `cbor:"2,keyasint,omitempty"`
+}
+
+type regUserWire struct {
+	SID         string         `cbor:"1,keyasint"`
+	User        string         `cbor:"2,keyasint,omitempty"`
+	ProfilePath string         `cbor:"3,keyasint,omitempty"`
+	Loaded      bool           `cbor:"4,keyasint"`
+	X           map[string]any `cbor:"5,keyasint,omitempty"`
 }
 
 type volumesWire struct {
@@ -165,6 +180,22 @@ func (w volumesWire) named() Volumes {
 		v.Volumes = append(v.Volumes, Volume(vol))
 	}
 	return v
+}
+
+func (u RegUsers) wire() regUsersWire {
+	w := regUsersWire{X: u.X}
+	for _, user := range u.Users {
+		w.Users = append(w.Users, regUserWire(user))
+	}
+	return w
+}
+
+func (w regUsersWire) named() RegUsers {
+	u := RegUsers{X: w.X}
+	for _, user := range w.Users {
+		u.Users = append(u.Users, RegUser(user))
+	}
+	return u
 }
 
 type tableWire struct {
@@ -367,6 +398,10 @@ func WireResultData(v any) (cbor.RawMessage, error) {
 		v = regWalkWire(d)
 	case *RegWalk:
 		v = regWalkWire(*d)
+	case RegUsers:
+		v = d.wire()
+	case *RegUsers:
+		v = d.wire()
 	case Volumes:
 		v = d.wire()
 	case *Volumes:
@@ -409,6 +444,10 @@ func NamedResultData(result string, data cbor.RawMessage) (cbor.RawMessage, erro
 		var w regWalkWire
 		err = cborDec.Unmarshal(data, &w)
 		named = RegWalk(w)
+	case ResultRegUsers:
+		var w regUsersWire
+		err = cborDec.Unmarshal(data, &w)
+		named = w.named()
 	case ResultVolumes:
 		var w volumesWire
 		err = cborDec.Unmarshal(data, &w)

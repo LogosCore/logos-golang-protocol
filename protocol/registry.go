@@ -142,6 +142,7 @@ type RegPieceWire struct {
 	Err      int             `cbor:"9,keyasint,omitempty"`
 	ErrMsg   string          `cbor:"10,keyasint,omitempty"`
 	SID      string          `cbor:"11,keyasint,omitempty"`
+	User     string          `cbor:"12,keyasint,omitempty"`
 }
 
 // RegSubkeyWire is a subkey entry as it travels in a RegPieceWire.
@@ -192,6 +193,7 @@ func (p RegPieceWire) Named() RegPiece {
 		Partial:  p.Partial,
 		Err:      listingErrText(p.Err, p.ErrMsg),
 		SID:      p.SID,
+		User:     p.User,
 	}
 	if p.Subkeys != nil {
 		out.Subkeys = make([]RegSubkey, len(p.Subkeys))
@@ -235,6 +237,7 @@ type RegPiece struct {
 	Partial  bool
 	Err      string
 	SID      string
+	User     string
 }
 
 // Validate checks a named registry listing piece.
@@ -243,8 +246,8 @@ func (p RegPiece) Validate() error {
 		if _, _, err := NormalizeRegPath(p.Path); err != nil {
 			return fmt.Errorf("reg listing %d: %w", p.ID, err)
 		}
-	} else if p.Path != "" || p.Modified != nil || p.SID != "" {
-		return fmt.Errorf("reg listing %d: only the first piece has path, modified and sid", p.ID)
+	} else if p.Path != "" || p.Modified != nil || p.SID != "" || p.User != "" {
+		return fmt.Errorf("reg listing %d: only the first piece has path, modified, sid and user", p.ID)
 	}
 	if p.Err != "" && (p.Part != 0 || !p.Last || len(p.Subkeys) > 0 || len(p.Values) > 0) {
 		return fmt.Errorf("reg listing %d: an unreadable key is one last piece, without subkeys or values", p.ID)
@@ -264,6 +267,7 @@ type RegKey struct {
 	Parent   string      `cbor:"parent,omitempty" json:"parent,omitempty"`
 	Modified *int64      `cbor:"modified,omitempty" json:"modified,omitempty"`
 	SID      string      `cbor:"sid,omitempty" json:"sid,omitempty"`
+	User     string      `cbor:"user,omitempty" json:"user,omitempty"`
 	Subkeys  []RegSubkey `cbor:"subkeys" json:"subkeys"`
 	Values   []RegValue  `cbor:"values" json:"values"`
 }
@@ -298,8 +302,8 @@ func ReadRegKey(seq uint64, data cbor.RawMessage) (*RegKey, error) {
 			return nil, fmt.Errorf("reg_key: %w", err)
 		}
 		k.Path = norm
-	} else if k.Path != "" || k.Parent != "" || k.Modified != nil || k.SID != "" {
-		return nil, errors.New("reg_key: only the first part has path, parent, modified and sid")
+	} else if k.Path != "" || k.Parent != "" || k.Modified != nil || k.SID != "" || k.User != "" {
+		return nil, errors.New("reg_key: only the first part has path, parent, modified, sid and user")
 	}
 	if err := validateRegSubkeys(k.Subkeys); err != nil {
 		return nil, fmt.Errorf("reg_key: %w", err)
@@ -320,6 +324,8 @@ type RegWalk struct {
 	Skipped uint64         `cbor:"skipped,omitempty" json:"skipped,omitempty"`
 	Current string         `cbor:"current,omitempty" json:"current,omitempty"`
 	X       map[string]any `cbor:"x,omitempty" json:"x,omitempty"`
+	SID     string         `cbor:"sid,omitempty" json:"sid,omitempty"`
+	User    string         `cbor:"user,omitempty" json:"user,omitempty"`
 }
 
 // ReadRegWalk decodes a reg_walk part's data and checks it.
@@ -332,6 +338,36 @@ func ReadRegWalk(_ uint64, data cbor.RawMessage) (*RegWalk, error) {
 		return nil, errors.New("reg_walk: root names the key walked or searched")
 	}
 	return &w, nil
+}
+
+// RegUsers is a reg_users part's data: Windows user profiles and whether their
+// HKCU registry hives are currently mounted.
+type RegUsers struct {
+	Users []RegUser      `cbor:"users,omitempty" json:"users,omitempty"`
+	X     map[string]any `cbor:"x,omitempty" json:"x,omitempty"`
+}
+
+// RegUser is one Windows user profile entry of RegUsers.
+type RegUser struct {
+	SID         string         `cbor:"sid" json:"sid"`
+	User        string         `cbor:"user,omitempty" json:"user,omitempty"`
+	ProfilePath string         `cbor:"profile_path,omitempty" json:"profile_path,omitempty"`
+	Loaded      bool           `cbor:"loaded" json:"loaded"`
+	X           map[string]any `cbor:"x,omitempty" json:"x,omitempty"`
+}
+
+// ReadRegUsers decodes a reg_users part's data and checks it.
+func ReadRegUsers(_ uint64, data cbor.RawMessage) (*RegUsers, error) {
+	var u RegUsers
+	if err := cborDec.Unmarshal(data, &u); err != nil {
+		return nil, fmt.Errorf("reg_users: %w", err)
+	}
+	for i, user := range u.Users {
+		if user.SID == "" {
+			return nil, fmt.Errorf("reg_users: user %d: sid is required", i)
+		}
+	}
+	return &u, nil
 }
 
 func validateRegSubkeys(subkeys []RegSubkey) error {
