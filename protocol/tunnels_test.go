@@ -680,11 +680,11 @@ func TestCommandOpens(t *testing.T) {
 		t.Errorf("a command that says none: %s", got)
 	}
 	bad := BuildTarget{ID: "x", Format: "bin", Platforms: []string{"linux/amd64"}, Opens: []string{"sctp"}}
-	if err := validateBuildTarget(bad, nil, nil); err == nil || !strings.Contains(err.Error(), `"sctp"`) {
+	if err := validateBuildTarget(bad, nil, nil, nil, nil); err == nil || !strings.Contains(err.Error(), `"sctp"`) {
 		t.Errorf("an unknown open: %v", err)
 	}
 	bad.Opens = []string{OpenTCP, OpenTCP}
-	if err := validateBuildTarget(bad, nil, nil); err == nil || !strings.Contains(err.Error(), "duplicate") {
+	if err := validateBuildTarget(bad, nil, nil, nil, nil); err == nil || !strings.Contains(err.Error(), "duplicate") {
 		t.Errorf("a duplicate open: %v", err)
 	}
 }

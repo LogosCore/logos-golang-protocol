@@ -298,12 +298,19 @@ const (
 	BuildFailed    BuildStatus = "failed"
 )
 
-// BuildArtifact describes the artifact a factory uploaded.
+// BuildArtifact describes the artifact a factory uploaded: its file
+// identity, its self-describing descriptor (Format, Platform, Traits), and
+// any schema-declared structured Metadata produced during the build
+// (artifact.go).
 type BuildArtifact struct {
-	Filename  string `json:"filename"`
-	Size      int64  `json:"size"`
-	SHA256    string `json:"sha256"` // lowercase hex
-	MediaType string `json:"media_type,omitempty"`
+	Filename  string         `json:"filename"`
+	Size      int64          `json:"size"`
+	SHA256    string         `json:"sha256"` // lowercase hex
+	MediaType string         `json:"media_type,omitempty"`
+	Format    string         `json:"format,omitempty"`
+	Platform  string         `json:"platform,omitempty"`
+	Traits    []string       `json:"traits,omitempty"`
+	Metadata  map[string]any `json:"metadata,omitempty"`
 }
 
 // BuildError is why a build failed. Code is the factory's own, e.g.
@@ -669,5 +676,5 @@ func (a BuildArtifact) validate() error {
 	if !sha256Pattern.MatchString(a.SHA256) {
 		return fmt.Errorf("sha256 must be 64 lowercase hex digits")
 	}
-	return nil
+	return a.validateDescriptor()
 }

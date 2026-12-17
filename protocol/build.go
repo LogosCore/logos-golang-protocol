@@ -95,8 +95,12 @@ type BuildSchema struct {
 	// of the factory's own, refused otherwise.
 	Codec *BuildCodec `json:"codec,omitempty"`
 	// Fields are the build parameters every target shares.
-	Fields  []FieldSpec   `json:"fields,omitempty"`
-	Targets []BuildTarget `json:"targets"`
+	Fields []FieldSpec `json:"fields,omitempty"`
+	// Metadata are the output metadata fields every target's artifacts share
+	// (artifact.go): declared with FieldSpec (no num, no default), validated
+	// against BuildArtifact.Metadata on succeeded builds. Optional.
+	Metadata []FieldSpec   `json:"metadata,omitempty"`
+	Targets  []BuildTarget `json:"targets"`
 	// Commands are what the minions can do. An operator picks a build's
 	// from those of its target, and the minion has only those. Optional: a
 	// factory without commands builds minions with none.
@@ -233,8 +237,18 @@ type BuildTarget struct {
 	// Platforms are where the artifact runs, as "os/arch" with Go's names;
 	// "any" stands for either half.
 	Platforms []string `json:"platforms"`
+	// Traits are capability and ABI traits guaranteed on every artifact of
+	// this target (artifact.go, e.g. TraitPIC, TraitExport). Optional.
+	Traits []string `json:"traits,omitempty"`
+	// OptionalTraits are traits a build of this target may add in
+	// factory.build.result (e.g. TraitSigned, TraitDebug), disjoint from
+	// Traits. Optional.
+	OptionalTraits []string `json:"optional_traits,omitempty"`
 	// Fields are this target's own parameters, after the shared ones.
 	Fields []FieldSpec `json:"fields,omitempty"`
+	// Metadata are this target's own artifact metadata fields, after the
+	// shared ones (artifact.go). Optional.
+	Metadata []FieldSpec `json:"metadata,omitempty"`
 	// Channels narrows the factory's channels for this target, to channels,
 	// versions and connection kinds the factory lists; empty means all of
 	// them, and an entry without kinds all of the channel's. The connection
@@ -652,6 +666,13 @@ func ValidateBuildSchema(s BuildSchema) error {
 	if err != nil {
 		return err
 	}
+	if len(s.Metadata) > MaxBuildTargetMetadata {
+		return fmt.Errorf("too many metadata fields (%d > %d)", len(s.Metadata), MaxBuildTargetMetadata)
+	}
+	sharedMeta, err := validateMetadataFields(s.Metadata, nil, platforms)
+	if err != nil {
+		return err
+	}
 
 	if len(s.Targets) == 0 {
 		return fmt.Errorf("at least one target is required")
@@ -662,7 +683,7 @@ func ValidateBuildSchema(s BuildSchema) error {
 	ids := make(map[string]bool, len(s.Targets))
 	fieldGroups := [][]FieldSpec{s.Fields}
 	for _, t := range s.Targets {
-		if err := validateBuildTarget(t, shared, channels); err != nil {
+		if err := validateBuildTarget(t, shared, sharedMeta, s.Metadata, channels); err != nil {
 			return fmt.Errorf("target %q: %w", t.ID, err)
 		}
 		if ids[t.ID] {
@@ -1031,7 +1052,7 @@ func checkCommandPlatforms(c BuildCommand, targets []BuildTarget) error {
 	return nil
 }
 
-func validateBuildTarget(t BuildTarget, shared map[string]bool, channels map[string]ChannelVersions) error {
+func validateBuildTarget(t BuildTarget, shared, sharedMeta map[string]bool, sharedMetaSpecs []FieldSpec, channels map[string]ChannelVersions) error {
 	if !targetIDPattern.MatchString(t.ID) {
 		return fmt.Errorf("id must match %s", targetIDPattern)
 	}
@@ -1056,6 +1077,18 @@ func validateBuildTarget(t BuildTarget, shared map[string]bool, channels map[str
 		return fmt.Errorf("too many fields (%d with the shared ones > %d)", len(shared)+len(t.Fields), MaxBuildTargetFields)
 	}
 	if _, err := validateBuildFields(t.Fields, shared, t.Platforms); err != nil {
+		return err
+	}
+	if err := validateTargetTraits(t); err != nil {
+		return err
+	}
+	if len(sharedMeta)+len(t.Metadata) > MaxBuildTargetMetadata {
+		return fmt.Errorf("too many metadata fields (%d with the shared ones > %d)", len(sharedMeta)+len(t.Metadata), MaxBuildTargetMetadata)
+	}
+	if _, err := validateMetadataFields(t.Metadata, sharedMeta, t.Platforms); err != nil {
+		return err
+	}
+	if err := validateTraitContracts(t, sharedMetaSpecs); err != nil {
 		return err
 	}
 	for i, c := range t.Channels {
