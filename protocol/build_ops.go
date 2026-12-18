@@ -139,13 +139,21 @@ type BuildRequest struct {
 	// field holds a credential's id (a credential_list field, ids); the
 	// credential is in Credentials.
 	Values map[string]any `json:"values"`
+	// Inputs maps each supplied artifact input slot key to an ordered list of
+	// source build IDs (bundle.go). Each referenced build's descriptor and
+	// download link is in InputArtifacts.
+	Inputs map[string][]string `json:"inputs,omitempty"`
+	// InputArtifacts holds every source build referenced by Inputs, keyed by
+	// BuildID (bundle.go).
+	InputArtifacts map[string]BuildInputArtifact `json:"input_artifacts,omitempty"`
 	// Commands are the ids of the commands the minion is built with: those
 	// the operator picked, the target's required ones among them, in the
-	// schema's order. The minion has these and no others.
+	// schema's order. The minion has these and no others. Omitted on bundle
+	// targets.
 	Commands []string `json:"commands,omitempty"`
 	// Connections are the chosen endpoints, in the order the minion tries
-	// them.
-	Connections []BuildConnection `json:"connections"`
+	// them. Omitted on bundle targets.
+	Connections []BuildConnection `json:"connections,omitempty"`
 	// Failover is how the minion moves between them on its own
 	// (failover.go): core sends it with defaults filled in; nil (an older
 	// core) means DefaultBuildFailover. A factory that does not declare
@@ -367,23 +375,27 @@ func ValidateBuildRequest(s BuildSchema, r BuildRequest) map[string]string {
 	if r.SchemaVersion != s.Version {
 		add("schema_version", "the factory's build schema is version %d", s.Version)
 	}
-	if r.MaxTasks != nil {
-		switch {
-		case !s.MaxTasks:
-			add("max_tasks", "the factory's minions take no max_tasks")
-		case *r.MaxTasks > MaxTasksLimit:
-			add("max_tasks", "%d at most", MaxTasksLimit)
+	t, ok := s.Target(r.Target)
+	isBundle := ok && t.IsBundle()
+	if !isBundle {
+		if r.MaxTasks != nil {
+			switch {
+			case !s.MaxTasks:
+				add("max_tasks", "the factory's minions take no max_tasks")
+			case *r.MaxTasks > MaxTasksLimit:
+				add("max_tasks", "%d at most", MaxTasksLimit)
+			}
 		}
-	}
-	if p := validateRequestErrorCodes(s, r.ErrorCodes); p != "" {
-		add("error_codes", "%s", p)
-	}
-	if r.SessionID != "" {
-		switch {
-		case !s.PersistedSessions:
-			add("session_id", "the factory's minions do not claim persisted sessions")
-		case !buildIDPattern.MatchString(r.SessionID):
-			add("session_id", "must be a lowercase UUIDv4")
+		if p := validateRequestErrorCodes(s, r.ErrorCodes); p != "" {
+			add("error_codes", "%s", p)
+		}
+		if r.SessionID != "" {
+			switch {
+			case !s.PersistedSessions:
+				add("session_id", "the factory's minions do not claim persisted sessions")
+			case !buildIDPattern.MatchString(r.SessionID):
+				add("session_id", "must be a lowercase UUIDv4")
+			}
 		}
 	}
 
@@ -419,7 +431,6 @@ func ValidateBuildRequest(s BuildSchema, r BuildRequest) map[string]string {
 		add("credentials", "%v", err)
 	}
 
-	t, ok := s.Target(r.Target)
 	if !ok {
 		// Values and connections follow the target: without it there is
 		// nothing to check them against.
@@ -432,61 +443,69 @@ func ValidateBuildRequest(s BuildSchema, r BuildRequest) map[string]string {
 		for k, reason := range s.OffPlatformValues(t, r.Platform, r.Values) {
 			add("values."+k, "%s", reason)
 		}
-		for key, reason := range checkCommands(s, t, r.Platform, r.Commands) {
-			add(key, "%s", reason)
-		}
+		validateRequestInputs(t, r, add)
 
-		if len(r.Connections) == 0 {
-			add("connections", "at least one endpoint is required")
-		}
-		for i, c := range r.Connections {
-			key := fmt.Sprintf("connections[%d]", i)
-			e := c.Endpoint
-			if e.Format != ChannelEndpointExportV2 {
-				add(key, "endpoint format must be %q", ChannelEndpointExportV2)
-				continue
+		if isBundle {
+			validateBundleRequestExclusions(r, add)
+		} else {
+			for key, reason := range checkCommands(s, t, r.Platform, r.Commands) {
+				add(key, "%s", reason)
 			}
-			if !s.Supports(t, e.Channel.ModuleName, e.Channel.SchemaVersion) {
-				add(key, "target %q cannot connect through channel %q version %d", t.ID, e.Channel.ModuleName, e.Channel.SchemaVersion)
-				continue
+
+			if len(r.Connections) == 0 {
+				add("connections", "at least one endpoint is required")
 			}
-			if kinds := s.TargetKinds(t, e.Channel.ModuleName); !slices.Contains(kinds, c.ConnectionKind()) {
-				add(key+".kind", "target %q does not connect through channel %q as %s (%s)", t.ID, e.Channel.ModuleName,
-					c.ConnectionKind(), strings.Join(kinds, ", "))
-				continue
-			}
-			ch, _ := s.Channel(e.Channel.ModuleName)
-			checkValues(key+".values.", ch.KindFields(c.ConnectionKind()), c.Values)
-			if err := validMaxMessage(c.MaxMessage); err != nil {
-				add(key+".max_message", "%s", err.Error())
-			}
-			if c.Failover != nil {
-				for k, reason := range c.Failover.Validate() {
-					add(key+".failover."+k, "%s", reason)
+			for i, c := range r.Connections {
+				key := fmt.Sprintf("connections[%d]", i)
+				e := c.Endpoint
+				if e.Format != ChannelEndpointExportV2 {
+					add(key, "endpoint format must be %q", ChannelEndpointExportV2)
+					continue
+				}
+				if !s.Supports(t, e.Channel.ModuleName, e.Channel.SchemaVersion) {
+					add(key, "target %q cannot connect through channel %q version %d", t.ID, e.Channel.ModuleName, e.Channel.SchemaVersion)
+					continue
+				}
+				if kinds := s.TargetKinds(t, e.Channel.ModuleName); !slices.Contains(kinds, c.ConnectionKind()) {
+					add(key+".kind", "target %q does not connect through channel %q as %s (%s)", t.ID, e.Channel.ModuleName,
+						c.ConnectionKind(), strings.Join(kinds, ", "))
+					continue
+				}
+				ch, _ := s.Channel(e.Channel.ModuleName)
+				checkValues(key+".values.", ch.KindFields(c.ConnectionKind()), c.Values)
+				if err := validMaxMessage(c.MaxMessage); err != nil {
+					add(key+".max_message", "%s", err.Error())
+				}
+				if c.Failover != nil {
+					for k, reason := range c.Failover.Validate() {
+						add(key+".failover."+k, "%s", reason)
+					}
 				}
 			}
 		}
 	}
-	if r.Failover != nil {
-		for k, reason := range r.Failover.Validate() {
-			add("failover."+k, "%s", reason)
+	if !isBundle {
+		if r.Failover != nil {
+			for k, reason := range r.Failover.Validate() {
+				add("failover."+k, "%s", reason)
+			}
 		}
-	}
 
-	codec := Codec{Suite: s.Crypto, Envelope: s.Envelope}
-	if ok {
-		codec = s.TargetCodec(t)
-	}
-	switch {
-	case codec.Suite == "" && r.Crypto != nil:
-		add("crypto", "the target's builds have no crypto suite")
-	case codec.Suite != "" && r.Crypto == nil:
-		add("crypto", "required: the target's builds have crypto suite %q", codec.Suite)
-	case r.Crypto != nil && r.Crypto.Suite != codec.Suite:
-		add("crypto", "suite %q is not the target's %q", r.Crypto.Suite, codec.Suite)
-	}
-	if got, want := cmp.Or(r.Envelope, EnvelopeCBOR), cmp.Or(codec.Envelope, EnvelopeCBOR); got != want {
-		add("envelope", "%q is not the target's %q", got, want)
+		codec := Codec{Suite: s.Crypto, Envelope: s.Envelope}
+		if ok {
+			codec = s.TargetCodec(t)
+		}
+		switch {
+		case codec.Suite == "" && r.Crypto != nil:
+			add("crypto", "the target's builds have no crypto suite")
+		case codec.Suite != "" && r.Crypto == nil:
+			add("crypto", "required: the target's builds have crypto suite %q", codec.Suite)
+		case r.Crypto != nil && r.Crypto.Suite != codec.Suite:
+			add("crypto", "suite %q is not the target's %q", r.Crypto.Suite, codec.Suite)
+		}
+		if got, want := cmp.Or(r.Envelope, EnvelopeCBOR), cmp.Or(codec.Envelope, EnvelopeCBOR); got != want {
+			add("envelope", "%q is not the target's %q", got, want)
+		}
 	}
 
 	if !IsLink(r.Artifact.UploadURL) {
@@ -498,20 +517,22 @@ func ValidateBuildRequest(s BuildSchema, r BuildRequest) map[string]string {
 	if r.Deadline.IsZero() {
 		add("deadline", "is required")
 	}
-	switch {
-	case s.MinionConfig && len(r.MinionConfig) == 0:
-		add("minion_config", "required: the factory's minions read a minion config")
-	case !s.MinionConfig && len(r.MinionConfig) > 0:
-		add("minion_config", "the factory's minions read no minion config")
-	case s.MinionConfig:
-		c, err := ReadMinionConfig(r.MinionConfig)
+	if !isBundle {
 		switch {
-		case err != nil:
-			add("minion_config", "%v", err)
-		case fmt.Sprintf("%x", c.Build) != strings.ReplaceAll(r.BuildID, "-", ""):
-			add("minion_config", "it is another build's")
-		case len(c.Connections) != len(r.Connections):
-			add("minion_config", "%d connections, the request %d", len(c.Connections), len(r.Connections))
+		case s.MinionConfig && len(r.MinionConfig) == 0:
+			add("minion_config", "required: the factory's minions read a minion config")
+		case !s.MinionConfig && len(r.MinionConfig) > 0:
+			add("minion_config", "the factory's minions read no minion config")
+		case s.MinionConfig:
+			c, err := ReadMinionConfig(r.MinionConfig)
+			switch {
+			case err != nil:
+				add("minion_config", "%v", err)
+			case fmt.Sprintf("%x", c.Build) != strings.ReplaceAll(r.BuildID, "-", ""):
+				add("minion_config", "it is another build's")
+			case len(c.Connections) != len(r.Connections):
+				add("minion_config", "%d connections, the request %d", len(c.Connections), len(r.Connections))
+			}
 		}
 	}
 	return problems

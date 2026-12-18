@@ -145,8 +145,11 @@ func (c Codec) Agentless() bool {
 
 // TargetCodec is the codec builds of t are made with: the target's suite
 // and envelope where it names them, else the schema's, EnvelopeCBOR when
-// neither names an envelope.
+// neither names an envelope (an empty Codec for bundle targets).
 func (s BuildSchema) TargetCodec(t BuildTarget) Codec {
+	if t.IsBundle() {
+		return Codec{}
+	}
 	c := Codec{Suite: s.Crypto, Envelope: s.Envelope}
 	if t.Crypto != "" {
 		c.Suite = t.Crypto
@@ -253,6 +256,9 @@ func ValidateCodecOwner(s BuildSchema, module string) error {
 // channel acts as the minion on a kind (ConnectionSchema.IsAgentless).
 func ValidateAgentlessCodecs(s BuildSchema, agentless func(module, kind string) bool) error {
 	for _, t := range s.Targets {
+		if t.IsBundle() {
+			continue
+		}
 		c := s.TargetCodec(t)
 		if c.Agentless() {
 			continue

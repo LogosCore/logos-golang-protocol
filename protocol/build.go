@@ -79,7 +79,7 @@ type BuildSchema struct {
 	// given a new meaning). Adding an optional field or a target does not
 	// need a new version.
 	Version  int            `json:"version"`
-	Channels []BuildChannel `json:"channels"`
+	Channels []BuildChannel `json:"channels,omitempty"`
 	// Crypto is the payload crypto suite the minions implement: core's
 	// (CoreSuites), whose keys core makes, or the factory's own,
 	// "<module_name>.<name>", which the factory translates and makes the
@@ -228,15 +228,23 @@ func (c BuildChannel) KindFields(kind string) []FieldSpec {
 
 // BuildTarget is something a factory can produce.
 type BuildTarget struct {
-	ID          string `json:"id"`
+	ID string `json:"id"`
+	// Kind is BuildKindMinion (default when omitted) or BuildKindBundle
+	// (bundle.go): a bundle target wraps or transforms existing build
+	// artifacts and creates no minion of its own.
+	Kind        string `json:"kind,omitempty"`
 	Label       string `json:"label,omitempty"`
 	Description string `json:"description,omitempty"`
 	// Format is what the artifact is (exe, dll, elf, so, macho, dylib, bin,
-	// script, zip, ...): shown and filtered on, never interpreted.
+	// ps1, zip, ...): shown and filtered on, never interpreted.
 	Format string `json:"format"`
 	// Platforms are where the artifact runs, as "os/arch" with Go's names;
 	// "any" stands for either half.
 	Platforms []string `json:"platforms"`
+	// PlatformFrom names a required single-build input slot in Inputs whose
+	// artifact's platform determines this build's platform (bundle.go).
+	// Optional.
+	PlatformFrom string `json:"platform_from,omitempty"`
 	// Traits are capability and ABI traits guaranteed on every artifact of
 	// this target (artifact.go, e.g. TraitPIC, TraitExport). Optional.
 	Traits []string `json:"traits,omitempty"`
@@ -244,7 +252,12 @@ type BuildTarget struct {
 	// factory.build.result (e.g. TraitSigned, TraitDebug), disjoint from
 	// Traits. Optional.
 	OptionalTraits []string `json:"optional_traits,omitempty"`
-	// Fields are this target's own parameters, after the shared ones.
+	// Inputs are the artifact input slots this target consumes (bundle.go):
+	// 1..MaxBuildInputs required on bundle targets, optional on minion
+	// targets.
+	Inputs []BuildInput `json:"inputs,omitempty"`
+	// Fields are this target's own parameters (after the shared ones, where
+	// shared fields apply; bundle targets omit FieldSpec.Num).
 	Fields []FieldSpec `json:"fields,omitempty"`
 	// Metadata are this target's own artifact metadata fields, after the
 	// shared ones (artifact.go). Optional.
@@ -380,11 +393,14 @@ func (c BuildCommand) CanOpen(kind string) bool {
 // CommandOpens is what c's minion opens in a build of target id: its
 // Opens (TCP alone when it says none), narrowed by the target's Opens.
 func (s BuildSchema) CommandOpens(c BuildCommand, target string) []string {
+	t, ok := s.Target(target)
+	if ok && t.IsBundle() {
+		return nil
+	}
 	out := c.Opens
 	if len(out) == 0 {
 		out = []string{OpenTCP}
 	}
-	t, ok := s.Target(target)
 	if !ok || len(t.Opens) == 0 {
 		return slices.Clone(out)
 	}
@@ -436,8 +452,13 @@ func (s BuildSchema) Channel(moduleName string) (BuildChannel, bool) {
 }
 
 // TargetFields returns the fields a build of t takes: the shared ones, then
-// the target's own.
+// the target's own (or t.Fields alone for a bundle target in a mixed schema,
+// where BuildSchema.Fields are numbered minion fields).
 func (s BuildSchema) TargetFields(t BuildTarget) []FieldSpec {
+	if t.IsBundle() && s.HasMinionTargets() {
+		out := make([]FieldSpec, 0, len(t.Fields))
+		return append(out, t.Fields...)
+	}
 	out := make([]FieldSpec, 0, len(s.Fields)+len(t.Fields))
 	return append(append(out, s.Fields...), t.Fields...)
 }
@@ -472,8 +493,11 @@ func (s BuildSchema) OffPlatformValues(t BuildTarget, platform string, values ma
 }
 
 // TargetChannels returns the channel kinds and versions a build of t can
-// connect through.
+// connect through (nil for bundle targets).
 func (s BuildSchema) TargetChannels(t BuildTarget) []ChannelVersions {
+	if t.IsBundle() {
+		return nil
+	}
 	if len(t.Channels) > 0 {
 		return t.Channels
 	}
@@ -537,9 +561,12 @@ func (s BuildSchema) Command(id string) (BuildCommand, bool) {
 }
 
 // TargetCommands returns the commands a build of t can have on one of its
-// platforms or another, in the schema's order; PlatformCommands, those of
-// one platform.
+// platforms or another, in the schema's order (nil for bundle targets);
+// PlatformCommands, those of one platform.
 func (s BuildSchema) TargetCommands(t BuildTarget) []BuildCommand {
+	if t.IsBundle() {
+		return nil
+	}
 	var out []BuildCommand
 	for _, c := range s.Commands {
 		if c.For(t.ID) {
@@ -598,7 +625,19 @@ func ValidateBuildSchema(s BuildSchema) error {
 	if s.Version < 1 {
 		return fmt.Errorf("version must be at least 1")
 	}
-	if len(s.Channels) == 0 {
+	for _, t := range s.Targets {
+		switch t.Kind {
+		case "", BuildKindMinion, BuildKindBundle:
+		default:
+			return fmt.Errorf("target %q: kind must be %q or %q, got %q", t.ID, BuildKindMinion, BuildKindBundle, t.Kind)
+		}
+	}
+	pureBundle := s.IsPureBundle()
+	if pureBundle {
+		if err := validatePureBundleSchema(s); err != nil {
+			return err
+		}
+	} else if len(s.Channels) == 0 {
 		return fmt.Errorf("at least one channel is required")
 	}
 	if len(s.Channels) > MaxBuildChannels {
@@ -657,19 +696,24 @@ func ValidateBuildSchema(s BuildSchema) error {
 	if len(s.Fields) > MaxBuildTargetFields {
 		return fmt.Errorf("too many fields (%d > %d)", len(s.Fields), MaxBuildTargetFields)
 	}
-	// A shared field's platforms are any target's.
-	var platforms []string
+	// Shared fields apply to every target on a pure-bundle schema, and to
+	// minion targets alone when the schema has any minion target; shared
+	// metadata applies to every target.
+	var allPlatforms, sharedFieldPlatforms []string
 	for _, t := range s.Targets {
-		platforms = append(platforms, t.Platforms...)
+		allPlatforms = append(allPlatforms, t.Platforms...)
+		if pureBundle || !t.IsBundle() {
+			sharedFieldPlatforms = append(sharedFieldPlatforms, t.Platforms...)
+		}
 	}
-	shared, err := validateBuildFields(s.Fields, nil, platforms)
+	shared, err := validateBuildFieldsWithNum(s.Fields, nil, sharedFieldPlatforms, !pureBundle)
 	if err != nil {
 		return err
 	}
 	if len(s.Metadata) > MaxBuildTargetMetadata {
 		return fmt.Errorf("too many metadata fields (%d > %d)", len(s.Metadata), MaxBuildTargetMetadata)
 	}
-	sharedMeta, err := validateMetadataFields(s.Metadata, nil, platforms)
+	sharedMeta, err := validateMetadataFields(s.Metadata, nil, allPlatforms)
 	if err != nil {
 		return err
 	}
@@ -681,19 +725,33 @@ func ValidateBuildSchema(s BuildSchema) error {
 		return fmt.Errorf("too many targets (%d > %d)", len(s.Targets), MaxBuildTargets)
 	}
 	ids := make(map[string]bool, len(s.Targets))
-	fieldGroups := [][]FieldSpec{s.Fields}
+	bundleIDs := make(map[string]bool)
+	var fieldGroups [][]FieldSpec
+	if !pureBundle {
+		fieldGroups = append(fieldGroups, s.Fields)
+	}
 	for _, t := range s.Targets {
-		if err := validateBuildTarget(t, shared, sharedMeta, s.Metadata, channels); err != nil {
+		targetShared := shared
+		if t.IsBundle() && !pureBundle {
+			targetShared = nil
+		}
+		if err := validateBuildTarget(t, targetShared, sharedMeta, s.Metadata, channels); err != nil {
 			return fmt.Errorf("target %q: %w", t.ID, err)
 		}
 		if ids[t.ID] {
 			return fmt.Errorf("duplicate target %q", t.ID)
 		}
 		ids[t.ID] = true
-		fieldGroups = append(fieldGroups, t.Fields)
+		if t.IsBundle() {
+			bundleIDs[t.ID] = true
+		} else {
+			fieldGroups = append(fieldGroups, t.Fields)
+		}
 	}
-	if err := checkFieldNumbers(fieldGroups...); err != nil {
-		return err
+	if !pureBundle {
+		if err := checkFieldNumbers(fieldGroups...); err != nil {
+			return err
+		}
 	}
 
 	if err := validateCodecs(s); err != nil {
@@ -714,6 +772,11 @@ func ValidateBuildSchema(s BuildSchema) error {
 	for _, c := range s.Commands {
 		if err := validateBuildCommand(c, ids); err != nil {
 			return fmt.Errorf("command %q: %w", c.ID, err)
+		}
+		for _, tid := range c.Targets {
+			if bundleIDs[tid] {
+				return fmt.Errorf("command %q: target %q is a bundle target: commands apply to minion targets alone", c.ID, tid)
+			}
 		}
 		if err := checkCommandPlatforms(c, s.Targets); err != nil {
 			return fmt.Errorf("command %q: %w", c.ID, err)
@@ -984,6 +1047,10 @@ func checkFieldNumbers(groups ...[]FieldSpec) error {
 // fields' builds can be for: a field's Platforms must each match one; nil
 // where fields have none (a connection kind's).
 func validateBuildFields(fields []FieldSpec, taken map[string]bool, platforms []string) (map[string]bool, error) {
+	return validateBuildFieldsWithNum(fields, taken, platforms, true)
+}
+
+func validateBuildFieldsWithNum(fields []FieldSpec, taken map[string]bool, platforms []string, requireNum bool) (map[string]bool, error) {
 	keys := make(map[string]bool, len(taken)+len(fields))
 	for k := range taken {
 		keys[k] = true
@@ -1001,8 +1068,11 @@ func validateBuildFields(fields []FieldSpec, taken map[string]bool, platforms []
 		if err := notParam(f); err != nil {
 			return nil, fmt.Errorf("field %q: %w", f.Key, err)
 		}
-		if f.Num == 0 {
+		if requireNum && f.Num == 0 {
 			return nil, fmt.Errorf("field %q: a num is required (its number in a minion config)", f.Key)
+		}
+		if !requireNum && f.Num != 0 {
+			return nil, fmt.Errorf("field %q: bundle fields take no num", f.Key)
 		}
 		if keys[f.Key] {
 			return nil, fmt.Errorf("duplicate field key %q", f.Key)
@@ -1042,7 +1112,7 @@ func checkCommandPlatforms(c BuildCommand, targets []BuildTarget) error {
 	}
 	var platforms []string
 	for _, t := range targets {
-		if c.For(t.ID) {
+		if !t.IsBundle() && c.For(t.ID) {
 			platforms = append(platforms, t.Platforms...)
 		}
 	}
@@ -1076,7 +1146,10 @@ func validateBuildTarget(t BuildTarget, shared, sharedMeta map[string]bool, shar
 	if len(shared)+len(t.Fields) > MaxBuildTargetFields {
 		return fmt.Errorf("too many fields (%d with the shared ones > %d)", len(shared)+len(t.Fields), MaxBuildTargetFields)
 	}
-	if _, err := validateBuildFields(t.Fields, shared, t.Platforms); err != nil {
+	if err := validateTargetBundle(t); err != nil {
+		return err
+	}
+	if _, err := validateBuildFieldsWithNum(t.Fields, shared, t.Platforms, !t.IsBundle()); err != nil {
 		return err
 	}
 	if err := validateTargetTraits(t); err != nil {

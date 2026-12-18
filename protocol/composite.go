@@ -711,6 +711,9 @@ func validateComposites(s BuildSchema) error {
 				return fmt.Errorf("command %q: uses: %q is legacy, which no new build has", c.ID, id)
 			}
 			for _, t := range s.Targets {
+				if t.IsBundle() {
+					continue
+				}
 				if c.For(t.ID) && !u.For(t.ID) {
 					return fmt.Errorf("command %q: uses: %q is not on target %q, which %q is on", c.ID, id, t.ID, c.ID)
 				}

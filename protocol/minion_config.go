@@ -211,6 +211,9 @@ func NewMinionConfig(s BuildSchema, r BuildRequest, channel ConnectionSchemaAt) 
 	if !ok {
 		return c, fmt.Errorf("target %q is not the factory's", r.Target)
 	}
+	if t.IsBundle() {
+		return c, fmt.Errorf("target %q is a bundle target: bundles have no minion config", r.Target)
+	}
 	var err error
 	if c.Build, err = uuidBytes(r.BuildID); err != nil {
 		return c, fmt.Errorf("build_id: %w", err)
