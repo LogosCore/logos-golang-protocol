@@ -18,6 +18,16 @@ const (
 	BuildKindBundle = "bundle"
 )
 
+// Input item sources on BuildInputArtifact.Source.
+const (
+	// BuildInputSourceBuild (default when Source is omitted) is a succeeded
+	// Logos build's artifact.
+	BuildInputSourceBuild = "build"
+	// BuildInputSourceFile is a user-provided BuildFile supplied to a slot with
+	// AllowFiles: true.
+	BuildInputSourceFile = "file"
+)
+
 // Bundle and artifact input limits.
 const (
 	MaxBuildInputs         = 16 // input slots per target
@@ -38,6 +48,19 @@ type BuildInput struct {
 	Multiple    bool             `json:"multiple,omitempty"`
 	MaxItems    int              `json:"max_items,omitempty"`
 	Accepts     *ArtifactAccepts `json:"accepts,omitempty"`
+	// AllowFiles permits user-provided BuildFiles in this slot alongside or
+	// instead of Logos builds.
+	AllowFiles bool `json:"allow_files,omitempty"`
+	// AcceptFiles restricts accepted file extensions (.bin, .zip) and MIME
+	// types when AllowFiles is true (same rules as FieldSpec.Accept).
+	AcceptFiles []string `json:"accept_files,omitempty"`
+	// MaxFileSize caps each uploaded file's size in bytes when AllowFiles is
+	// true (0 uses core's upload limit).
+	MaxFileSize int64 `json:"max_file_size,omitempty"`
+	// FileMetadata declares form fields rendered when an operator supplies a
+	// raw file instead of a build. Every key in Accepts.Metadata must be
+	// declared here with Required: true when AllowFiles is true.
+	FileMetadata []FieldSpec `json:"file_metadata,omitempty"`
 }
 
 // EffectiveMaxItems returns the maximum number of builds the slot accepts: 1
@@ -127,25 +150,53 @@ func hasPresentMetadata(meta map[string]any, key string) bool {
 	return true
 }
 
-// BuildInputArtifact is a source build's artifact passed to a factory in
-// BuildRequest.InputArtifacts, keyed by BuildID: its file identity, its
-// self-describing descriptor (Format, Platform, Traits), its structured
-// Metadata, and core's signed URL to stream its bytes.
+// BuildInputArtifact is an input item passed to a factory in
+// BuildRequest.InputArtifacts, keyed by its ID (BuildID for a build, FileID for
+// a user-provided BuildFile): its file identity, its descriptor (Format,
+// Platform, Traits), its structured Metadata, and core's signed URL to stream
+// its bytes.
 type BuildInputArtifact struct {
-	BuildID   string         `json:"build_id"`
-	Factory   string         `json:"factory"`
-	Target    string         `json:"target"`
+	// Source is BuildInputSourceBuild (default when omitted) or
+	// BuildInputSourceFile.
+	Source    string         `json:"source,omitempty"`
+	BuildID   string         `json:"build_id,omitempty"`
+	FileID    string         `json:"file_id,omitempty"`
+	Factory   string         `json:"factory,omitempty"`
+	Target    string         `json:"target,omitempty"`
 	Filename  string         `json:"filename"`
 	Size      int64          `json:"size"`
 	SHA256    string         `json:"sha256"` // lowercase hex
 	MediaType string         `json:"media_type,omitempty"`
-	Format    string         `json:"format"`
+	Format    string         `json:"format,omitempty"`
 	Platform  string         `json:"platform"`
 	Traits    []string       `json:"traits,omitempty"`
 	Metadata  map[string]any `json:"metadata,omitempty"`
 	// URL is core's signed download link (IsLink), valid until a minute past
 	// the build's deadline.
 	URL string `json:"url,omitempty"`
+}
+
+// EffectiveSource returns BuildInputSourceFile when Source is
+// BuildInputSourceFile, or BuildInputSourceBuild otherwise.
+func (in BuildInputArtifact) EffectiveSource() string {
+	if in.Source == BuildInputSourceFile {
+		return BuildInputSourceFile
+	}
+	return BuildInputSourceBuild
+}
+
+// IsFile reports whether in is a user-provided BuildFile rather than a Logos
+// build artifact.
+func (in BuildInputArtifact) IsFile() bool {
+	return in.Source == BuildInputSourceFile
+}
+
+// ID returns in.FileID when in.IsFile(), or in.BuildID otherwise.
+func (in BuildInputArtifact) ID() string {
+	if in.IsFile() {
+		return in.FileID
+	}
+	return in.BuildID
 }
 
 // Artifact returns the BuildArtifact descriptor view of in.
@@ -304,7 +355,58 @@ func validateBuildInput(in BuildInput) error {
 			return fmt.Errorf("accepts: %w", err)
 		}
 	}
+	if !in.AllowFiles {
+		switch {
+		case len(in.AcceptFiles) > 0:
+			return fmt.Errorf("accept_files applies only when allow_files is true")
+		case in.MaxFileSize != 0:
+			return fmt.Errorf("max_file_size applies only when allow_files is true")
+		case len(in.FileMetadata) > 0:
+			return fmt.Errorf("file_metadata applies only when allow_files is true")
+		}
+		return nil
+	}
+	if err := checkFieldSpec(FieldSpec{
+		Key:     in.Key,
+		Type:    FieldFile,
+		Accept:  in.AcceptFiles,
+		MaxSize: in.MaxFileSize,
+	}, scopeBuild); err != nil {
+		return fmt.Errorf("file constraints: %w", err)
+	}
+	metaFields := make(map[string]FieldSpec, len(in.FileMetadata))
+	for _, f := range in.FileMetadata {
+		if err := validateFileMetadataFieldSpec(f); err != nil {
+			return fmt.Errorf("file_metadata %q: %w", f.Key, err)
+		}
+		if _, dup := metaFields[f.Key]; dup {
+			return fmt.Errorf("duplicate file_metadata key %q", f.Key)
+		}
+		metaFields[f.Key] = f
+	}
+	if in.Accepts != nil {
+		for _, k := range in.Accepts.Metadata {
+			f, ok := metaFields[k]
+			if !ok || !f.Required {
+				return fmt.Errorf("accepts.metadata %q must be declared in file_metadata with required: true when allow_files is true", k)
+			}
+		}
+	}
 	return nil
+}
+
+func validateFileMetadataFieldSpec(f FieldSpec) error {
+	if f.Num != 0 {
+		return fmt.Errorf("file_metadata fields take no num")
+	}
+	if err := notParam(f); err != nil {
+		return err
+	}
+	switch f.Type {
+	case FieldFile, FieldStream, FieldStructured, FieldCredential, FieldCredentialList:
+		return fmt.Errorf("type %s is not allowed in file_metadata", f.Type)
+	}
+	return checkFieldSpec(f, scopeModule)
 }
 
 func validateArtifactAccepts(a ArtifactAccepts) error {
@@ -370,23 +472,46 @@ func validateArtifactAccepts(a ArtifactAccepts) error {
 }
 
 func validateRequestInputArtifact(id string, in BuildInputArtifact) error {
-	switch {
-	case in.BuildID != id:
-		return fmt.Errorf("build_id %q does not match its key", in.BuildID)
-	case !buildIDPattern.MatchString(in.BuildID):
-		return fmt.Errorf("build_id must be a lowercase UUIDv4")
-	case !moduleNamePattern.MatchString(in.Factory):
-		return fmt.Errorf("factory must be 1..64 characters without spaces")
-	case !targetIDPattern.MatchString(in.Target):
-		return fmt.Errorf("target must match %s", targetIDPattern)
-	case in.Format == "":
-		return fmt.Errorf("format is required")
-	case in.Platform == "":
-		return fmt.Errorf("platform is required")
-	case !IsLink(in.URL):
-		return fmt.Errorf("url must be a path on core's address or an absolute URL")
+	switch in.Source {
+	case "", BuildInputSourceBuild:
+		switch {
+		case in.BuildID != id:
+			return fmt.Errorf("build_id %q does not match its key", in.BuildID)
+		case in.FileID != "":
+			return fmt.Errorf("build input must not set file_id")
+		case !buildIDPattern.MatchString(in.BuildID):
+			return fmt.Errorf("build_id must be a lowercase UUIDv4")
+		case !moduleNamePattern.MatchString(in.Factory):
+			return fmt.Errorf("factory must be 1..64 characters without spaces")
+		case !targetIDPattern.MatchString(in.Target):
+			return fmt.Errorf("target must match %s", targetIDPattern)
+		case in.Format == "":
+			return fmt.Errorf("format is required")
+		case in.Platform == "":
+			return fmt.Errorf("platform is required")
+		case !IsLink(in.URL):
+			return fmt.Errorf("url must be a path on core's address or an absolute URL")
+		}
+		return in.Artifact().validate()
+	case BuildInputSourceFile:
+		switch {
+		case in.FileID != id:
+			return fmt.Errorf("file_id %q does not match its key", in.FileID)
+		case in.BuildID != "":
+			return fmt.Errorf("file input must not set build_id")
+		case !buildIDPattern.MatchString(in.FileID):
+			return fmt.Errorf("file_id must be a lowercase UUIDv4")
+		case in.Platform == "" || !platformPattern.MatchString(in.Platform):
+			return fmt.Errorf("platform must be os/arch, e.g. windows/amd64 or any/any")
+		case in.Format != "" && !targetIDPattern.MatchString(in.Format):
+			return fmt.Errorf("format %q must match %s", in.Format, targetIDPattern)
+		case !IsLink(in.URL):
+			return fmt.Errorf("url must be a path on core's address or an absolute URL")
+		}
+		return in.Artifact().validate()
+	default:
+		return fmt.Errorf("source must be %q or %q, got %q", BuildInputSourceBuild, BuildInputSourceFile, in.Source)
 	}
-	return in.Artifact().validate()
 }
 
 // validateRequestInputs checks r.InputArtifacts, r.Inputs against t.Inputs,
@@ -450,6 +575,27 @@ func validateRequestInputs(t BuildTarget, r BuildRequest, add func(key, format s
 				continue
 			}
 			if _, ok := validArtifacts[id]; !ok {
+				continue
+			}
+			if art.IsFile() {
+				if !in.AllowFiles {
+					add(itemKey, "slot %q does not accept raw files", in.Key)
+					continue
+				}
+				if err := ValidateFile(FieldSpec{
+					Key:     in.Key,
+					Type:    FieldFile,
+					Accept:  in.AcceptFiles,
+					MaxSize: in.MaxFileSize,
+				}, BuildFile{Name: art.Filename, Size: art.Size, MediaType: art.MediaType}); err != nil {
+					add(itemKey, "%v", err)
+				}
+				if in.Accepts != nil && len(in.Accepts.Platforms) > 0 && !onPlatforms(in.Accepts.Platforms, art.Platform) {
+					add(itemKey, "platform %q does not match %s", art.Platform, strings.Join(in.Accepts.Platforms, ", "))
+				}
+				for mk, msg := range ValidateFieldValues(in.FileMetadata, art.Metadata) {
+					add(itemKey+".metadata."+mk, "%s", msg)
+				}
 				continue
 			}
 			if err := in.Accepts.Matches(art.Artifact()); err != nil {

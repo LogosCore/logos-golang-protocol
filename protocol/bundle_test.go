@@ -440,3 +440,107 @@ func TestValidateBundleBuildRequest(t *testing.T) {
 		t.Fatalf("expected duplicate input item problem, got %+v", problems)
 	}
 }
+
+func TestBuildInputAllowFilesSchemaAndRequestValidation(t *testing.T) {
+	validSchema := func() BuildSchema {
+		return BuildSchema{
+			SchemaVersion: BuildSchemaV3,
+			Version:       1,
+			Targets: []BuildTarget{
+				{
+					ID:           "pe-loader",
+					Kind:         BuildKindBundle,
+					Label:        "PE Loader",
+					Format:       FormatEXE,
+					Platforms:    []string{"windows/amd64", "windows/arm64"},
+					PlatformFrom: "payload",
+					Inputs: []BuildInput{
+						{
+							Key:         "payload",
+							Label:       "PIC Payload",
+							Required:    true,
+							AllowFiles:  true,
+							AcceptFiles: []string{".bin", "application/octet-stream"},
+							MaxFileSize: 1 << 20,
+							Accepts: &ArtifactAccepts{
+								Formats:   []string{FormatBin},
+								Platforms: []string{"windows/any"},
+								Traits:    []string{TraitPIC},
+								Metadata:  []string{"entry_offset"},
+							},
+							FileMetadata: []FieldSpec{
+								{Key: "entry_offset", Type: FieldInt, Label: "Entry offset", Min: 0, Required: true},
+								{Key: "note", Type: FieldString, Label: "Note", Default: "custom"},
+							},
+						},
+					},
+				},
+			},
+		}
+	}
+	if err := ValidateBuildSchema(validSchema()); err != nil {
+		t.Fatalf("valid allow_files schema rejected: %v", err)
+	}
+
+	// File constraints without AllowFiles are rejected.
+	noAllow := validSchema()
+	noAllow.Targets[0].Inputs[0].AllowFiles = false
+	if err := ValidateBuildSchema(noAllow); err == nil || !strings.Contains(err.Error(), "allow_files") {
+		t.Fatalf("expected allow_files error, got %v", err)
+	}
+
+	// Missing required FileMetadata for accepts.metadata is rejected.
+	missingMeta := validSchema()
+	missingMeta.Targets[0].Inputs[0].FileMetadata = nil
+	if err := ValidateBuildSchema(missingMeta); err == nil || !strings.Contains(err.Error(), "entry_offset") {
+		t.Fatalf("expected accepts.metadata/file_metadata contract error, got %v", err)
+	}
+
+	// Non-required FileMetadata for accepts.metadata is rejected.
+	optMeta := validSchema()
+	optMeta.Targets[0].Inputs[0].FileMetadata[0].Required = false
+	if err := ValidateBuildSchema(optMeta); err == nil || !strings.Contains(err.Error(), "required: true") {
+		t.Fatalf("expected required: true error, got %v", err)
+	}
+
+	// Valid file input request passes.
+	fileID := "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+	req := BuildRequest{
+		BuildID:       "9d4e2b9b-3c1d-4e55-8a1d-4c2b9e7f3d2a",
+		Target:        "pe-loader",
+		Platform:      "windows/amd64",
+		SchemaVersion: 1,
+		Values:        map[string]any{},
+		Inputs:        map[string][]string{"payload": {fileID}},
+		InputArtifacts: map[string]BuildInputArtifact{
+			fileID: {
+				Source:    BuildInputSourceFile,
+				FileID:    fileID,
+				Filename:  "custom.bin",
+				Size:      1024,
+				SHA256:    strings.Repeat("b", 64),
+				MediaType: "application/octet-stream",
+				Platform:  "windows/amd64",
+				Metadata:  map[string]any{"entry_offset": 64, "note": "custom"},
+				URL:       "/api/factory/builds/9d4e2b9b-3c1d-4e55-8a1d-4c2b9e7f3d2a/files/" + fileID + "?expires=1&sig=x",
+			},
+		},
+		Artifact: ArtifactUpload{UploadURL: "/api/factory/builds/9d4e2b9b-3c1d-4e55-8a1d-4c2b9e7f3d2a/artifact?expires=1&sig=y", MaxSize: 1 << 20},
+		Deadline: time.Now().Add(time.Minute),
+	}
+	if probs := ValidateBuildRequest(validSchema(), req); probs != nil {
+		t.Fatalf("valid file input request rejected: %+v", probs)
+	}
+
+	// File input rejected when missing required file_metadata or wrong extension.
+	bad := req
+	badArt := req.InputArtifacts[fileID]
+	badArt.Filename = "bad.txt"
+	badArt.MediaType = "text/plain"
+	badArt.Metadata = map[string]any{}
+	bad.InputArtifacts = map[string]BuildInputArtifact{fileID: badArt}
+	probs := ValidateBuildRequest(validSchema(), bad)
+	if probs["inputs.payload"] == "" || probs["inputs.payload.metadata.entry_offset"] == "" {
+		t.Fatalf("expected extension and metadata errors, got %+v", probs)
+	}
+}
