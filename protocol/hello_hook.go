@@ -175,12 +175,13 @@ type FactoryHelloInfo struct {
 
 // FactoryHelloBuild carries the snapshotted build context for factory.hello.
 type FactoryHelloBuild struct {
-	SchemaVersion    int            `json:"schema_version,omitempty"`
-	FactoryVersion   string         `json:"factory_version,omitempty"`
-	Values           map[string]any `json:"values,omitempty"`
-	Commands         []string       `json:"commands,omitempty"`
-	CommandLoader    bool           `json:"command_loader,omitempty"`
-	ArtifactMetadata map[string]any `json:"artifact_metadata,omitempty"`
+	SchemaVersion    int                     `json:"schema_version,omitempty"`
+	FactoryVersion   string                  `json:"factory_version,omitempty"`
+	Values           map[string]any          `json:"values,omitempty"`
+	Commands         []string                `json:"commands,omitempty"`
+	CommandLoader    bool                    `json:"command_loader,omitempty"`
+	ArtifactMetadata map[string]any          `json:"artifact_metadata,omitempty"`
+	Sidecars         map[string]BuildSidecar `json:"sidecars,omitempty"`
 }
 
 // FactoryHelloRequest is the factory.hello request payload (core → factory).
@@ -227,6 +228,11 @@ func (r FactoryHelloRequest) Validate() error {
 		return fmt.Errorf("max_data_bytes must be 0 to %d", MaxHelloResponseData)
 	case r.Hello.OS == "" || r.Hello.Arch == "":
 		return errors.New("hello.os and hello.arch are required")
+	}
+	if len(r.Build.Sidecars) > 0 {
+		if err := ValidateBuildSidecars(r.Build.Sidecars, true); err != nil {
+			return err
+		}
 	}
 	if len(r.APIScopes) > 0 {
 		if err := ValidateAPIScopes(r.APIScopes); err != nil {

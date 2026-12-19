@@ -202,8 +202,9 @@ type BuildRequest struct {
 	// factory that declares BuildSchema.MinionConfig: this request's settings
 	// as numbered CBOR, base64 in JSON. What of it goes into the minion is the
 	// factory's to decide. Absent for any other factory.
-	MinionConfig []byte         `json:"minion_config,omitempty"`
-	Artifact     ArtifactUpload `json:"artifact"`
+	MinionConfig []byte          `json:"minion_config,omitempty"`
+	Artifact     ArtifactUpload  `json:"artifact"`
+	Sidecars     *ArtifactUpload `json:"sidecars,omitempty"`
 	// Deadline is when core stops waiting for the result.
 	Deadline time.Time `json:"deadline"`
 	Actor    *Actor    `json:"actor,omitempty"`
@@ -337,10 +338,11 @@ type BuildError struct {
 // before the result is sent. A factory sends the result again until core
 // replies or the deadline passes.
 type BuildResult struct {
-	BuildID  string         `json:"build_id"`
-	Status   BuildStatus    `json:"status"`
-	Artifact *BuildArtifact `json:"artifact,omitempty"`
-	Warnings []string       `json:"warnings,omitempty"`
+	BuildID  string                  `json:"build_id"`
+	Status   BuildStatus             `json:"status"`
+	Artifact *BuildArtifact          `json:"artifact,omitempty"`
+	Sidecars map[string]BuildSidecar `json:"sidecars,omitempty"`
+	Warnings []string                `json:"warnings,omitempty"`
 	// Log is the build output: its last MaxBuildLogBytes. Core keeps it
 	// when it got no live log for the build (build_log.go).
 	Log   string      `json:"log,omitempty"`
@@ -522,6 +524,14 @@ func ValidateBuildRequest(s BuildSchema, r BuildRequest) map[string]string {
 	if r.Artifact.MaxSize <= 0 {
 		add("artifact.max_size", "must be positive")
 	}
+	if r.Sidecars != nil {
+		if !IsLink(r.Sidecars.UploadURL) {
+			add("sidecars.upload_url", "must be a path on core's address or an absolute URL")
+		}
+		if r.Sidecars.MaxSize <= 0 {
+			add("sidecars.max_size", "must be positive")
+		}
+	}
 	if r.Deadline.IsZero() {
 		add("deadline", "is required")
 	}
@@ -661,6 +671,11 @@ func (r BuildResult) Validate() error {
 		if err := r.Artifact.validate(); err != nil {
 			return fmt.Errorf("artifact: %w", err)
 		}
+		if len(r.Sidecars) > 0 {
+			if err := ValidateBuildSidecars(r.Sidecars, false); err != nil {
+				return err
+			}
+		}
 	case BuildFailed:
 		if r.Error == nil || !slugPattern.MatchString(r.Error.Code) {
 			return fmt.Errorf("a failed build needs an error code matching %s", slugPattern)
@@ -670,6 +685,9 @@ func (r BuildResult) Validate() error {
 		}
 		if r.Artifact != nil {
 			return fmt.Errorf("a failed build has no artifact")
+		}
+		if len(r.Sidecars) > 0 {
+			return fmt.Errorf("a failed build has no sidecars")
 		}
 	default:
 		return fmt.Errorf("status must be %q or %q", BuildSucceeded, BuildFailed)

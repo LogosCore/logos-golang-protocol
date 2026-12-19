@@ -153,6 +153,8 @@ type ComposeRequest struct {
 	// Ctx is the factory's own bytes, as its decisions left them: nil while
 	// there are none. Base64 in JSON.
 	Ctx []byte `json:"ctx,omitempty"`
+	// Sidecars are the session's build sidecars, by key, each with a signed link.
+	Sidecars map[string]BuildSidecar `json:"sidecars,omitempty"`
 	// UploadURL is where the factory may put a file for the task (a link): a
 	// PUT of the whole, with its Content-Length and its name
 	// (HeaderFileName). Core answers with the file's id, size and SHA-256;

@@ -76,6 +76,8 @@ type PreprocessRequest struct {
 	Files map[string]BuildFile `json:"files,omitempty"`
 	// Credentials are the credentials Args name, by id, with their secrets.
 	Credentials map[string]Credential `json:"credentials,omitempty"`
+	// Sidecars are the session's build sidecars, by key, each with a signed link.
+	Sidecars map[string]BuildSidecar `json:"sidecars,omitempty"`
 	// UploadURL is where the factory may PUT a file for the task.
 	UploadURL string `json:"upload_url"`
 	// APIToken and APIScopes are present when the command declares api_scopes
@@ -120,24 +122,25 @@ type PostprocessInput struct {
 // PostprocessRequest is the factory.postprocess payload: what the minion
 // returned, alongside the task's args, wire args and any ctx from preprocess.
 type PostprocessRequest struct {
-	TaskID      string           `json:"task_id"`
-	OperationID string           `json:"operation_id,omitempty"`
-	SessionID   string           `json:"session_id"`
-	BuildID     string           `json:"build_id"`
-	Deadline    time.Time        `json:"deadline"`
-	Command     string           `json:"command"`
-	Args        map[string]any   `json:"args,omitempty"`
-	WireArgs    map[string]any   `json:"wire_args,omitempty"`
-	Actor       *Actor           `json:"actor,omitempty"`
-	Target      string           `json:"target"`
-	Platform    string           `json:"platform"`
-	OS          string           `json:"os"`
-	Arch        string           `json:"arch,omitempty"`
-	Ctx         []byte           `json:"ctx,omitempty"`
-	UploadURL   string           `json:"upload_url"`
-	APIToken    string           `json:"api_token,omitempty"`
-	APIScopes   []string         `json:"api_scopes,omitempty"`
-	Result      PostprocessInput `json:"result"`
+	TaskID      string                  `json:"task_id"`
+	OperationID string                  `json:"operation_id,omitempty"`
+	SessionID   string                  `json:"session_id"`
+	BuildID     string                  `json:"build_id"`
+	Deadline    time.Time               `json:"deadline"`
+	Command     string                  `json:"command"`
+	Args        map[string]any          `json:"args,omitempty"`
+	WireArgs    map[string]any          `json:"wire_args,omitempty"`
+	Actor       *Actor                  `json:"actor,omitempty"`
+	Target      string                  `json:"target"`
+	Platform    string                  `json:"platform"`
+	OS          string                  `json:"os"`
+	Arch        string                  `json:"arch,omitempty"`
+	Ctx         []byte                  `json:"ctx,omitempty"`
+	Sidecars    map[string]BuildSidecar `json:"sidecars,omitempty"`
+	UploadURL   string                  `json:"upload_url"`
+	APIToken    string                  `json:"api_token,omitempty"`
+	APIScopes   []string                `json:"api_scopes,omitempty"`
+	Result      PostprocessInput        `json:"result"`
 }
 
 // PostprocessReply is the factory.postprocess reply payload: the task's final

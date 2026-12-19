@@ -501,11 +501,11 @@ func TestDynamicCommandWireItemsAndEnvelopes(t *testing.T) {
 
 	// Invalid CommandCtlItem cases.
 	for name, bad := range map[string]CommandCtlItem{
-		"bad task":         {T: ItemCommandCtl, Task: []byte{1}, Action: CommandActionAdd, Ops: []uint64{1}},
-		"bad action":       {T: ItemCommandCtl, Task: taskID, Action: 3, Ops: []uint64{1}},
-		"empty ops":        {T: ItemCommandCtl, Task: taskID, Action: CommandActionRemove},
+		"bad task":          {T: ItemCommandCtl, Task: []byte{1}, Action: CommandActionAdd, Ops: []uint64{1}},
+		"bad action":        {T: ItemCommandCtl, Task: taskID, Action: 3, Ops: []uint64{1}},
+		"empty ops":         {T: ItemCommandCtl, Task: taskID, Action: CommandActionRemove},
 		"both payload+file": {T: ItemCommandCtl, Task: taskID, Action: CommandActionAdd, Ops: []uint64{3}, Payload: []byte{1}, File: ctlFile.File},
-		"stream file":      {T: ItemCommandCtl, Task: taskID, Action: CommandActionAdd, Ops: []uint64{3}, File: &FileOffer{Xfer: xferID, Name: "s.bin", Stream: true}},
+		"stream file":       {T: ItemCommandCtl, Task: taskID, Action: CommandActionAdd, Ops: []uint64{3}, File: &FileOffer{Xfer: xferID, Name: "s.bin", Stream: true}},
 	} {
 		if err := bad.Validate(); err == nil {
 			t.Errorf("%s: unexpectedly valid", name)

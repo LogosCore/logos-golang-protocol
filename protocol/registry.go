@@ -81,16 +81,16 @@ func RegTypeCode(name string) (uint64, bool) {
 }
 
 var regHiveAliases = map[string]string{
-	"HKCR":                  "HKCR",
-	"HKEY_CLASSES_ROOT":     "HKCR",
-	"HKCU":                  "HKCU",
-	"HKEY_CURRENT_USER":     "HKCU",
-	"HKLM":                  "HKLM",
-	"HKEY_LOCAL_MACHINE":    "HKLM",
-	"HKU":                   "HKU",
-	"HKEY_USERS":            "HKU",
-	"HKCC":                  "HKCC",
-	"HKEY_CURRENT_CONFIG":   "HKCC",
+	"HKCR":                "HKCR",
+	"HKEY_CLASSES_ROOT":   "HKCR",
+	"HKCU":                "HKCU",
+	"HKEY_CURRENT_USER":   "HKCU",
+	"HKLM":                "HKLM",
+	"HKEY_LOCAL_MACHINE":  "HKLM",
+	"HKU":                 "HKU",
+	"HKEY_USERS":          "HKU",
+	"HKCC":                "HKCC",
+	"HKEY_CURRENT_CONFIG": "HKCC",
 }
 
 // NormalizeRegPath normalizes a Windows registry key path: its leading hive is

@@ -221,6 +221,8 @@ type FactoryCommandRequest struct {
 	// Credentials are the credentials the args name, by id, with their
 	// secrets.
 	Credentials map[string]Credential `json:"credentials,omitempty"`
+	// Sidecars are the session's build sidecars, by key, each with a signed link.
+	Sidecars map[string]BuildSidecar `json:"sidecars,omitempty"`
 	// UploadURL is where the factory puts a file for the task (a link): a
 	// PUT of the whole, with its Content-Length and its name
 	// (HeaderFileName), as a composite's code does (ComposeRequest).
@@ -445,9 +447,10 @@ type BuildRecord struct {
 	CredentialRevs map[string]int64 `json:"credential_revs,omitempty"`
 	// Codec is what the factory declared of the layers it translates, for a
 	// build whose suite or envelope is its own.
-	Codec    *BuildCodec          `json:"codec,omitempty"`
-	Warnings []string             `json:"warnings,omitempty"`
-	Artifact *BuildRecordArtifact `json:"artifact,omitempty"`
+	Codec    *BuildCodec             `json:"codec,omitempty"`
+	Warnings []string                `json:"warnings,omitempty"`
+	Artifact *BuildRecordArtifact    `json:"artifact,omitempty"`
+	Sidecars map[string]BuildSidecar `json:"sidecars,omitempty"`
 	// Files are the build files its values name, by id, each with a new
 	// link.
 	Files map[string]BuildFile `json:"files,omitempty"`

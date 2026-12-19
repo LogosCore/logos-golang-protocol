@@ -402,10 +402,11 @@ func validateCommandDynamicCommands(c BuildCommand) error {
 // factory.commands.prepare so a factory can compile or validate dynamic
 // modules even after the original build record or artifact was deleted.
 type PrepareCommandsBuild struct {
-	SchemaVersion    int            `json:"schema_version"`
-	FactoryVersion   string         `json:"factory_version,omitempty"`
-	Values           map[string]any `json:"values,omitempty"`
-	ArtifactMetadata map[string]any `json:"artifact_metadata,omitempty"`
+	SchemaVersion    int                     `json:"schema_version"`
+	FactoryVersion   string                  `json:"factory_version,omitempty"`
+	Values           map[string]any          `json:"values,omitempty"`
+	ArtifactMetadata map[string]any          `json:"artifact_metadata,omitempty"`
+	Sidecars         map[string]BuildSidecar `json:"sidecars,omitempty"`
 }
 
 // PrepareCommandsRequest is the factory.commands.prepare payload.
@@ -466,6 +467,11 @@ func (r PrepareCommandsRequest) Validate() error {
 		return errors.New("build.schema_version must be at least 1")
 	case !IsLink(r.UploadURL):
 		return errors.New("upload_url must be a link")
+	}
+	if len(r.Build.Sidecars) > 0 {
+		if err := ValidateBuildSidecars(r.Build.Sidecars, true); err != nil {
+			return err
+		}
 	}
 	for i, id := range r.Commands {
 		if !commandIDPattern.MatchString(id) {
