@@ -43,6 +43,9 @@ const (
 	FormatRAR   = "rar"
 	FormatMSI   = "msi"
 	FormatISO   = "iso"
+	FormatVHD   = "vhd"
+	FormatVHDX  = "vhdx"
+	FormatHTML  = "html"
 	FormatCRX   = "crx"
 	FormatXPI   = "xpi"
 	FormatDMG   = "dmg"
@@ -187,18 +190,22 @@ func validateMetadataFields(fields []FieldSpec, taken map[string]bool, platforms
 // validateMetadataFieldSpec checks one artifact metadata FieldSpec: no num, no
 // default, no when/advanced, and only value types (plus secret).
 func validateMetadataFieldSpec(f FieldSpec) error {
+	return validateAuxFieldSpec(f, "metadata", "artifact metadata", false)
+}
+
+func validateAuxFieldSpec(f FieldSpec, noun, where string, allowDefault bool) error {
 	if f.Num != 0 {
-		return fmt.Errorf("metadata fields take no num: minions never read build results")
+		return fmt.Errorf("%s fields take no num", noun)
 	}
-	if f.Default != nil {
-		return fmt.Errorf("metadata fields have no default")
+	if !allowDefault && f.Default != nil {
+		return fmt.Errorf("%s fields have no default", noun)
 	}
 	if err := notParam(f); err != nil {
 		return err
 	}
 	switch f.Type {
 	case FieldFile, FieldStream, FieldStructured, FieldCredential, FieldCredentialList:
-		return fmt.Errorf("type %s is not allowed in artifact metadata", f.Type)
+		return fmt.Errorf("type %s is not allowed in %s", f.Type, where)
 	}
 	return checkFieldSpec(f, scopeModule)
 }
@@ -301,6 +308,11 @@ func ValidateBuildArtifact(s BuildSchema, target, platform string, a BuildArtifa
 		if err != nil || len(items) == 0 {
 			return fmt.Errorf("metadata.%s: trait %q requires at least one exported symbol", MetadataExports, TraitExport)
 		}
+		for _, sym := range items {
+			if strings.TrimSpace(sym) == "" {
+				return fmt.Errorf("metadata.%s: exported symbol must not be empty", MetadataExports)
+			}
+		}
 	}
 	if slices.Contains(effectiveTraits, TraitPIC) {
 		if v, exists := a.Metadata[MetadataEntryOffset]; exists && v != nil {
@@ -309,14 +321,19 @@ func ValidateBuildArtifact(s BuildSchema, target, platform string, a BuildArtifa
 			}
 		}
 	}
+	for _, f := range fields {
+		if f.Required && !hasPresentMetadata(a.Metadata, f.Key) {
+			return fmt.Errorf("metadata.%s: value is required", f.Key)
+		}
+	}
 	return nil
 }
 
 // validateArtifactDescriptor checks the standalone structural constraints of
 // BuildArtifact's optional descriptor and metadata fields.
 func (a BuildArtifact) validateDescriptor() error {
-	if a.Format != "" && !targetIDPattern.MatchString(a.Format) {
-		return fmt.Errorf("format %q must match %s", a.Format, targetIDPattern)
+	if a.Format != "" && !formatPattern.MatchString(a.Format) {
+		return fmt.Errorf("format %q must match %s", a.Format, formatPattern)
 	}
 	if a.Platform != "" && !platformPattern.MatchString(a.Platform) {
 		return fmt.Errorf("platform %q must be os/arch, e.g. windows/amd64", a.Platform)

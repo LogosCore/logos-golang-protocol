@@ -543,4 +543,54 @@ func TestBuildInputAllowFilesSchemaAndRequestValidation(t *testing.T) {
 	if probs["inputs.payload"] == "" || probs["inputs.payload.metadata.entry_offset"] == "" {
 		t.Fatalf("expected extension and metadata errors, got %+v", probs)
 	}
+
+	// Unreferenced entry in InputArtifacts is rejected.
+	extraID := "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
+	unreferenced := req
+	unreferenced.InputArtifacts = map[string]BuildInputArtifact{
+		fileID:  req.InputArtifacts[fileID],
+		extraID: {Source: BuildInputSourceFile, FileID: extraID, Filename: "orphan.bin", Size: 1, SHA256: strings.Repeat("c", 64), Platform: "windows/amd64", URL: "/api/factory/builds/x"},
+	}
+	if probs := ValidateBuildRequest(validSchema(), unreferenced); probs["input_artifacts."+extraID] == "" {
+		t.Fatalf("expected unreferenced input_artifacts error, got %+v", probs)
+	}
+}
+
+func TestAllCanonicalFormatConstantsPassValidation(t *testing.T) {
+	allFormats := []string{
+		FormatEXE, FormatDLL, FormatELF, FormatSO, FormatMachO, FormatDylib, FormatBin,
+		FormatPS1, FormatPHP, FormatJS, FormatPY, FormatSH, FormatBAT,
+		FormatZip, FormatTarGZ, Format7z, FormatRAR, FormatMSI, FormatISO,
+		FormatVHD, FormatVHDX, FormatHTML, FormatCRX, FormatXPI, FormatDMG, FormatDEB, FormatRPM,
+	}
+	for _, f := range allFormats {
+		s := BuildSchema{
+			SchemaVersion: BuildSchemaV3,
+			Version:       1,
+			Targets: []BuildTarget{{
+				ID:        "wrap",
+				Kind:      BuildKindBundle,
+				Format:    f,
+				Platforms: []string{"any/any"},
+				Inputs: []BuildInput{{
+					Key:      "src",
+					Required: true,
+					Accepts:  &ArtifactAccepts{Formats: []string{f}},
+				}},
+			}},
+		}
+		if err := ValidateBuildSchema(s); err != nil {
+			t.Fatalf("format %q failed schema validation: %v", f, err)
+		}
+		art := BuildArtifact{
+			Filename: "out." + f,
+			Size:     12,
+			SHA256:   strings.Repeat("a", 64),
+			Format:   f,
+			Platform: "any/any",
+		}
+		if err := ValidateBuildArtifact(s, "wrap", "any/any", art); err != nil {
+			t.Fatalf("format %q failed artifact validation: %v", f, err)
+		}
+	}
 }

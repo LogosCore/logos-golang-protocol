@@ -374,6 +374,9 @@ func validateBuildInput(in BuildInput) error {
 	}, scopeBuild); err != nil {
 		return fmt.Errorf("file constraints: %w", err)
 	}
+	if len(in.FileMetadata) > MaxBuildTargetMetadata {
+		return fmt.Errorf("too many file_metadata fields (%d > %d)", len(in.FileMetadata), MaxBuildTargetMetadata)
+	}
 	metaFields := make(map[string]FieldSpec, len(in.FileMetadata))
 	for _, f := range in.FileMetadata {
 		if err := validateFileMetadataFieldSpec(f); err != nil {
@@ -396,17 +399,7 @@ func validateBuildInput(in BuildInput) error {
 }
 
 func validateFileMetadataFieldSpec(f FieldSpec) error {
-	if f.Num != 0 {
-		return fmt.Errorf("file_metadata fields take no num")
-	}
-	if err := notParam(f); err != nil {
-		return err
-	}
-	switch f.Type {
-	case FieldFile, FieldStream, FieldStructured, FieldCredential, FieldCredentialList:
-		return fmt.Errorf("type %s is not allowed in file_metadata", f.Type)
-	}
-	return checkFieldSpec(f, scopeModule)
+	return validateAuxFieldSpec(f, "file_metadata", "file_metadata", true)
 }
 
 func validateArtifactAccepts(a ArtifactAccepts) error {
@@ -414,8 +407,8 @@ func validateArtifactAccepts(a ArtifactAccepts) error {
 		return fmt.Errorf("too many formats (%d > %d)", len(a.Formats), MaxAcceptsItems)
 	}
 	for i, f := range a.Formats {
-		if !targetIDPattern.MatchString(f) {
-			return fmt.Errorf("format %q must match %s", f, targetIDPattern)
+		if !formatPattern.MatchString(f) {
+			return fmt.Errorf("format %q must match %s", f, formatPattern)
 		}
 		if slices.Contains(a.Formats[:i], f) {
 			return fmt.Errorf("duplicate format %q", f)
@@ -503,8 +496,8 @@ func validateRequestInputArtifact(id string, in BuildInputArtifact) error {
 			return fmt.Errorf("file_id must be a lowercase UUIDv4")
 		case in.Platform == "" || !platformPattern.MatchString(in.Platform):
 			return fmt.Errorf("platform must be os/arch, e.g. windows/amd64 or any/any")
-		case in.Format != "" && !targetIDPattern.MatchString(in.Format):
-			return fmt.Errorf("format %q must match %s", in.Format, targetIDPattern)
+		case in.Format != "" && !formatPattern.MatchString(in.Format):
+			return fmt.Errorf("format %q must match %s", in.Format, formatPattern)
 		case !IsLink(in.URL):
 			return fmt.Errorf("url must be a path on core's address or an absolute URL")
 		}
@@ -596,6 +589,13 @@ func validateRequestInputs(t BuildTarget, r BuildRequest, add func(key, format s
 				for mk, msg := range ValidateFieldValues(in.FileMetadata, art.Metadata) {
 					add(itemKey+".metadata."+mk, "%s", msg)
 				}
+				if in.Accepts != nil {
+					for _, mk := range in.Accepts.Metadata {
+						if _, already := art.Metadata[mk]; already && !hasPresentMetadata(art.Metadata, mk) {
+							add(itemKey+".metadata."+mk, "value is required")
+						}
+					}
+				}
 				continue
 			}
 			if err := in.Accepts.Matches(art.Artifact()); err != nil {
@@ -605,6 +605,11 @@ func validateRequestInputs(t BuildTarget, r BuildRequest, add func(key, format s
 	}
 	if len(distinct) > MaxBuildTotalInputs {
 		add("inputs", "at most %d distinct input builds (%d given)", MaxBuildTotalInputs, len(distinct))
+	}
+	for id := range r.InputArtifacts {
+		if !distinct[id] {
+			add("input_artifacts."+id, "not referenced by inputs")
+		}
 	}
 	if t.IsBundle() && totalSupplied == 0 && len(t.Inputs) > 0 {
 		// Only report top-level "inputs" when no specific required slot already

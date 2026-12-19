@@ -57,8 +57,10 @@ const (
 const MaxErrorCode = 255
 
 var (
-	// targetIDPattern is also what a target's format must match.
+	// targetIDPattern is for target IDs and trait slugs; formatPattern also
+	// permits a leading digit (e.g. Format7z = "7z").
 	targetIDPattern    = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,62}$`)
+	formatPattern      = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,62}$`)
 	platformPattern    = regexp.MustCompile(`^[a-z0-9]{1,31}/[a-z0-9]{1,31}$`)
 	cryptoSuitePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,62}$`)
 	// commandIDPattern is a target id's: no dots, so a command's id can key a
@@ -1129,8 +1131,8 @@ func validateBuildTarget(t BuildTarget, shared, sharedMeta map[string]bool, shar
 	if err := validateText(t.Label, t.Description); err != nil {
 		return err
 	}
-	if !targetIDPattern.MatchString(t.Format) {
-		return fmt.Errorf("format must match %s", targetIDPattern)
+	if !formatPattern.MatchString(t.Format) {
+		return fmt.Errorf("format must match %s", formatPattern)
 	}
 	if len(t.Platforms) == 0 || len(t.Platforms) > MaxBuildPlatforms {
 		return fmt.Errorf("needs 1..%d platforms", MaxBuildPlatforms)
