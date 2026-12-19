@@ -281,6 +281,8 @@ func validatePureBundleSchema(s BuildSchema) error {
 		return fmt.Errorf("persisted_sessions: a schema of bundle targets alone builds no minions")
 	case s.MinionConfig:
 		return fmt.Errorf("minion_config: a schema of bundle targets alone builds no minions")
+	case len(s.DefaultFeedbackIgnores) > 0:
+		return fmt.Errorf("default_feedback_ignores: a schema of bundle targets alone has no sessions")
 	}
 	return nil
 }
@@ -303,6 +305,8 @@ func validateTargetBundle(t BuildTarget) error {
 			return fmt.Errorf("crypto: a bundle target takes no crypto suite")
 		case t.Envelope != "":
 			return fmt.Errorf("envelope: a bundle target takes no envelope")
+		case len(t.DefaultFeedbackIgnores) > 0:
+			return fmt.Errorf("default_feedback_ignores: a bundle target has no sessions")
 		case len(t.Inputs) == 0:
 			return fmt.Errorf("inputs: a bundle target requires at least one input")
 		}

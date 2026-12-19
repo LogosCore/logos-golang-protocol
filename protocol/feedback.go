@@ -51,12 +51,19 @@ const (
 
 // Feedback limits.
 const (
-	FeedbackIDSize  = 8
-	MaxFeedbackMsg  = 1024
-	MaxFeedbackCode = 64
+	FeedbackIDSize            = 8
+	MaxFeedbackMsg            = 1024
+	MaxFeedbackCode           = 64
+	MaxDefaultFeedbackIgnores = 32
 )
 
 var feedbackCode = regexp.MustCompile(`^[a-z0-9_.-]*$`)
+
+// ValidFeedbackCode reports whether code is a non-empty valid feedback code
+// (lowercase letters, digits, "_", "-" and ".", MaxFeedbackCode bytes at most).
+func ValidFeedbackCode(code string) bool {
+	return code != "" && len(code) <= MaxFeedbackCode && feedbackCode.MatchString(code)
+}
 
 // Validate checks the item: its id, a level, a message, and the code and
 // task when it has them.
@@ -90,4 +97,42 @@ func FeedbackLevelName(level int) string {
 		return "info"
 	}
 	return "warning"
+}
+
+// TargetDefaultFeedbackIgnores returns the deduplicated default feedback
+// ignore codes for target t (schema-level followed by target-level), or nil
+// for a bundle target or when none are declared.
+func (s BuildSchema) TargetDefaultFeedbackIgnores(t BuildTarget) []string {
+	if t.IsBundle() || (len(s.DefaultFeedbackIgnores) == 0 && len(t.DefaultFeedbackIgnores) == 0) {
+		return nil
+	}
+	out := make([]string, 0, len(s.DefaultFeedbackIgnores)+len(t.DefaultFeedbackIgnores))
+	seen := make(map[string]bool, len(s.DefaultFeedbackIgnores)+len(t.DefaultFeedbackIgnores))
+	for _, list := range [][]string{s.DefaultFeedbackIgnores, t.DefaultFeedbackIgnores} {
+		for _, code := range list {
+			if seen[code] {
+				continue
+			}
+			seen[code] = true
+			out = append(out, code)
+		}
+	}
+	return out
+}
+
+func validateDefaultFeedbackIgnores(codes []string) error {
+	if len(codes) > MaxDefaultFeedbackIgnores {
+		return fmt.Errorf("too many entries (%d > %d)", len(codes), MaxDefaultFeedbackIgnores)
+	}
+	seen := make(map[string]bool, len(codes))
+	for i, code := range codes {
+		if !ValidFeedbackCode(code) {
+			return fmt.Errorf("[%d]: %q must be a non-empty feedback code (lowercase letters, digits, _ - and ., %d bytes at most)", i, code, MaxFeedbackCode)
+		}
+		if seen[code] {
+			return fmt.Errorf("[%d]: duplicate code %q", i, code)
+		}
+		seen[code] = true
+	}
+	return nil
 }

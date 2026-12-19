@@ -2,6 +2,8 @@ package protocol
 
 import (
 	"bytes"
+	"fmt"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -47,5 +49,67 @@ func TestFeedback(t *testing.T) {
 		if bad.Validate() == nil {
 			t.Errorf("%s passed", name)
 		}
+	}
+}
+
+func TestDefaultFeedbackIgnores(t *testing.T) {
+	// Valid schema-level and target-level codes, deduplicated in order.
+	s := sampleMixedSchema()
+	s.DefaultFeedbackIgnores = []string{"core.restart", "checkin_failed"}
+	s.Targets[0].DefaultFeedbackIgnores = []string{"checkin_failed", "dns_retry-1"}
+	if err := ValidateBuildSchema(s); err != nil {
+		t.Fatalf("expected valid schema, got %v", err)
+	}
+	want := []string{"core.restart", "checkin_failed", "dns_retry-1"}
+	if got := s.TargetDefaultFeedbackIgnores(s.Targets[0]); !slices.Equal(got, want) {
+		t.Fatalf("TargetDefaultFeedbackIgnores = %v, want %v", got, want)
+	}
+	// Bundle target gets nil.
+	if got := s.TargetDefaultFeedbackIgnores(s.Targets[1]); got != nil {
+		t.Fatalf("bundle TargetDefaultFeedbackIgnores = %v, want nil", got)
+	}
+
+	// Reject on pure-bundle schema.
+	pure := samplePureBundleSchema()
+	pure.DefaultFeedbackIgnores = []string{"core.restart"}
+	if err := ValidateBuildSchema(pure); err == nil {
+		t.Fatal("expected pure-bundle schema with default_feedback_ignores to fail")
+	}
+
+	// Reject on bundle target in a mixed schema.
+	mixedBundle := sampleMixedSchema()
+	mixedBundle.Targets[1].DefaultFeedbackIgnores = []string{"core.restart"}
+	if err := ValidateBuildSchema(mixedBundle); err == nil {
+		t.Fatal("expected bundle target with default_feedback_ignores to fail")
+	}
+
+	// Reject invalid code, empty code, duplicate within list, too long, and > MaxDefaultFeedbackIgnores.
+	tooMany := make([]string, MaxDefaultFeedbackIgnores+1)
+	for i := range tooMany {
+		tooMany[i] = fmt.Sprintf("code_%d", i)
+	}
+	for name, codes := range map[string][]string{
+		"empty":     {""},
+		"uppercase": {"Core.Restart"},
+		"space":     {"bad code"},
+		"duplicate": {"a", "a"},
+		"too long":  {strings.Repeat("a", MaxFeedbackCode+1)},
+		"too many":  tooMany,
+	} {
+		bad := sampleMixedSchema()
+		bad.DefaultFeedbackIgnores = codes
+		if err := ValidateBuildSchema(bad); err == nil {
+			t.Errorf("%s: expected error", name)
+		}
+	}
+
+	// Reject when merged schema + target exceeds MaxDefaultFeedbackIgnores.
+	overflow := sampleMixedSchema()
+	for i := range 20 {
+		overflow.DefaultFeedbackIgnores = append(overflow.DefaultFeedbackIgnores, fmt.Sprintf("s_%d", i))
+		overflow.Targets[0].DefaultFeedbackIgnores = append(overflow.Targets[0].DefaultFeedbackIgnores, fmt.Sprintf("t_%d", i))
+	}
+	if err := ValidateBuildSchema(overflow); err == nil {
+		t.Fatal("expected merged default_feedback_ignores > max to fail")
 	}
 }

@@ -154,6 +154,10 @@ type BuildSchema struct {
 	// every schema (BuildChannel.Num, FieldSpec.Num), so core can make a
 	// config for any build. Optional.
 	MinionConfig bool `json:"minion_config,omitempty"`
+	// DefaultFeedbackIgnores lists feedback codes (e.g. "core.restart") that
+	// new sessions of the factory's minion builds ignore by default. Optional;
+	// refused on a pure-bundle schema.
+	DefaultFeedbackIgnores []string `json:"default_feedback_ignores,omitempty"`
 }
 
 // ErrorCode is one of a factory's error codes (BuildSchema.ErrorCodes).
@@ -278,6 +282,10 @@ type BuildTarget struct {
 	// compiled language and one in a script.
 	Crypto   string `json:"crypto,omitempty"`
 	Envelope string `json:"envelope,omitempty"`
+	// DefaultFeedbackIgnores lists additional feedback codes ignored by
+	// default on new sessions of this target, merged with
+	// BuildSchema.DefaultFeedbackIgnores. Optional; refused on bundle targets.
+	DefaultFeedbackIgnores []string `json:"default_feedback_ignores,omitempty"`
 }
 
 // BuildCommand is a command a factory's minions can be built with. An
@@ -719,6 +727,9 @@ func ValidateBuildSchema(s BuildSchema) error {
 	if err != nil {
 		return err
 	}
+	if err := validateDefaultFeedbackIgnores(s.DefaultFeedbackIgnores); err != nil {
+		return fmt.Errorf("default_feedback_ignores: %w", err)
+	}
 
 	if len(s.Targets) == 0 {
 		return fmt.Errorf("at least one target is required")
@@ -739,6 +750,14 @@ func ValidateBuildSchema(s BuildSchema) error {
 		}
 		if err := validateBuildTarget(t, targetShared, sharedMeta, s.Metadata, channels); err != nil {
 			return fmt.Errorf("target %q: %w", t.ID, err)
+		}
+		if !t.IsBundle() {
+			if err := validateDefaultFeedbackIgnores(t.DefaultFeedbackIgnores); err != nil {
+				return fmt.Errorf("target %q: default_feedback_ignores: %w", t.ID, err)
+			}
+			if merged := s.TargetDefaultFeedbackIgnores(t); len(merged) > MaxDefaultFeedbackIgnores {
+				return fmt.Errorf("target %q: too many default_feedback_ignores (%d with schema's > %d)", t.ID, len(merged), MaxDefaultFeedbackIgnores)
+			}
 		}
 		if ids[t.ID] {
 			return fmt.Errorf("duplicate target %q", t.ID)
