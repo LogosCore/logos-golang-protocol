@@ -283,6 +283,8 @@ func validatePureBundleSchema(s BuildSchema) error {
 		return fmt.Errorf("minion_config: a schema of bundle targets alone builds no minions")
 	case len(s.DefaultFeedbackIgnores) > 0:
 		return fmt.Errorf("default_feedback_ignores: a schema of bundle targets alone has no sessions")
+	case s.DynamicCommands != nil:
+		return fmt.Errorf("dynamic_commands: a schema of bundle targets alone builds no minions")
 	}
 	return nil
 }
@@ -307,6 +309,8 @@ func validateTargetBundle(t BuildTarget) error {
 			return fmt.Errorf("envelope: a bundle target takes no envelope")
 		case len(t.DefaultFeedbackIgnores) > 0:
 			return fmt.Errorf("default_feedback_ignores: a bundle target has no sessions")
+		case t.DynamicCommands != nil:
+			return fmt.Errorf("dynamic_commands: a bundle target has no sessions")
 		case len(t.Inputs) == 0:
 			return fmt.Errorf("inputs: a bundle target requires at least one input")
 		}
@@ -664,5 +668,8 @@ func validateBundleRequestExclusions(r BuildRequest, add func(key, format string
 	}
 	if len(r.MinionConfig) > 0 {
 		add("minion_config", "a bundle target takes no minion_config")
+	}
+	if r.CommandLoader {
+		add("command_loader", "a bundle target takes no command_loader")
 	}
 }

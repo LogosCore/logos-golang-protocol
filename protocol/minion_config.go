@@ -91,6 +91,9 @@ type MinionConfig struct {
 	// read as they are (ArgString, ArgDuration, ArgCredential, ...): a
 	// credential field's value is its Credential, in place of the id.
 	Values Args `cbor:"10,keyasint,omitempty"`
+	// CommandLoader is true when the build includes the runtime command loader
+	// (BuildRequest.CommandLoader, dynamic_commands.go).
+	CommandLoader bool `cbor:"11,keyasint,omitempty"`
 }
 
 // MinionCrypto is a build's payload crypto suite, by name, and the minion's
@@ -260,6 +263,7 @@ func NewMinionConfig(s BuildSchema, r BuildRequest, channel ConnectionSchemaAt) 
 	if c.Values, err = numberedValues(s.PlatformFields(t, r.Platform), r.Values, r.Credentials, false); err != nil {
 		return c, fmt.Errorf("values.%w", err)
 	}
+	c.CommandLoader = r.CommandLoader
 	return c, nil
 }
 

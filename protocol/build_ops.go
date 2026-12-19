@@ -148,9 +148,14 @@ type BuildRequest struct {
 	InputArtifacts map[string]BuildInputArtifact `json:"input_artifacts,omitempty"`
 	// Commands are the ids of the commands the minion is built with: those
 	// the operator picked, the target's required ones among them, in the
-	// schema's order. The minion has these and no others. Omitted on bundle
-	// targets.
+	// schema's order. The minion starts with these and no others. Omitted on
+	// bundle targets.
 	Commands []string `json:"commands,omitempty"`
+	// CommandLoader asks the factory to include the runtime command loader in
+	// the minion so commands can be loaded or unloaded in live sessions
+	// (dynamic_commands.go); valid only on minion targets that support dynamic
+	// commands (BuildSchema.TargetHasCommandLoader).
+	CommandLoader bool `json:"command_loader,omitempty"`
 	// Connections are the chosen endpoints, in the order the minion tries
 	// them. Omitted on bundle targets.
 	Connections []BuildConnection `json:"connections,omitempty"`
@@ -448,6 +453,9 @@ func ValidateBuildRequest(s BuildSchema, r BuildRequest) map[string]string {
 		if isBundle {
 			validateBundleRequestExclusions(r, add)
 		} else {
+			if r.CommandLoader && !s.TargetHasCommandLoader(t) {
+				add("command_loader", "target %q supports no dynamic commands", t.ID)
+			}
 			for key, reason := range checkCommands(s, t, r.Platform, r.Commands) {
 				add(key, "%s", reason)
 			}
@@ -532,6 +540,8 @@ func ValidateBuildRequest(s BuildSchema, r BuildRequest) map[string]string {
 				add("minion_config", "it is another build's")
 			case len(c.Connections) != len(r.Connections):
 				add("minion_config", "%d connections, the request %d", len(c.Connections), len(r.Connections))
+			case c.CommandLoader != r.CommandLoader:
+				add("minion_config", "command_loader does not match the request")
 			}
 		}
 	}

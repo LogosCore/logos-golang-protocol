@@ -120,6 +120,12 @@ const (
 	// ItemMedia: a frame of a media stream's track (MediaItem; minion →
 	// core, media.go).
 	ItemMedia = 32
+	// ItemCommandUpdate: the minion's loaded commands changed, the full op
+	// list again (CommandUpdateItem; minion → core, dynamic_commands.go).
+	ItemCommandUpdate = 33
+	// ItemCommandCtl: core asks the minion to add or remove commands, with
+	// any factory payload (CommandCtlItem; core → minion, dynamic_commands.go).
+	ItemCommandCtl = 34
 )
 
 // itemNames are the item types' names, for people (logs, docs).
@@ -133,6 +139,7 @@ var itemNames = map[int]string{
 	ItemTunnelAck: "tunnel_ack", ItemTunnelClose: "tunnel_close", ItemTunnelDatagram: "tunnel_datagram",
 	ItemTunnelListen: "tunnel_listen", ItemTunnelCtl: "tunnel_ctl", ItemDelegate: "delegate", ItemPacked: "packed",
 	ItemConnectionUpdate: "connection_update", ItemMedia: "media",
+	ItemCommandUpdate: "command_update", ItemCommandCtl: "command_ctl",
 }
 
 // ItemName is an item type's name, for people: "item 42" for one it does
@@ -243,6 +250,11 @@ type HelloItem struct {
 	// exchange yet, or a bind-call minion, which only answers); 0 is a
 	// round trip under a millisecond.
 	RoundtripTime *uint64 `cbor:"19,keyasint,omitempty"`
+	// Ops are the commands the minion currently holds, by op in its build
+	// schema (1 to MaxCommandNumber, unique, MaxBuildCommands at most;
+	// dynamic_commands.go): core uses them for the session in place of the
+	// build's commands. nil: the build's; non-nil empty slice: none loaded.
+	Ops *[]uint64 `cbor:"20,keyasint,omitempty"`
 }
 
 // HelloConnection is one of a hello's connections: a build's connection
@@ -417,6 +429,11 @@ func (h HelloItem) Validate() error {
 	if h.Sleep != nil {
 		if err := h.Sleep.Validate(); err != nil {
 			return err
+		}
+	}
+	if h.Ops != nil {
+		if err := validateMinionOps(*h.Ops); err != nil {
+			return fmt.Errorf("hello: %w", err)
 		}
 	}
 	for _, a := range h.Addrs {

@@ -42,8 +42,9 @@ func TestRegistry(t *testing.T) {
 		{HelloItem{T: ItemHello, PID: 1, OS: "o", Arch: "a", Host: "h", User: "u", Domain: "d", Proc: "p",
 			Integrity: IntegrityHigh, Addrs: []net.IP{{10, 0, 0, 1}}, Version: "v", MachineSource: MachineKept,
 			MachineValue: "m", X: map[string]any{"k": 1}, SID: id, Sleep: &Sleep{1, 2}, Conn: 2, MaxTasks: &one,
-			Connections: []HelloConnection{{Channel: "c", Kind: KindReverseCall}}}, 3,
-			[]uint64{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18}},
+			Connections: []HelloConnection{{Channel: "c", Kind: KindReverseCall}}, RoundtripTime: &one,
+			Ops: &[]uint64{1, 2}}, 3,
+			[]uint64{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20}},
 		{HelloConnection{Channel: "c", Kind: "k", Version: 1, Params: map[uint64]any{1: 1}, Values: map[uint64]any{1: 1},
 			Failover: &HelloConnectionFailover{Auto: &yes, FailAfter: 1}, MaxMessage: 1}, -1, []uint64{1, 2, 4, 5, 6, 7, 8}},
 		{HelloConnectionFailover{Auto: &yes, FailAfter: 1}, -1, []uint64{1, 2}},
@@ -79,6 +80,10 @@ func TestRegistry(t *testing.T) {
 		{TunnelListenItem{T: ItemTunnelListen, Task: id, Bound: "0.0.0.0:8080"}, 27, []uint64{0, 1, 2}},
 		{MediaItem{T: ItemMedia, Task: id, Track: 1, TS: 1, Key: true, Payload: id, Dropped: 1, Offset: 1, Size: 99}, 32,
 			[]uint64{0, 1, 2, 3, 4, 5, 6, 7, 8}},
+		{CommandUpdateItem{T: ItemCommandUpdate, Ops: []uint64{1, 2}}, 33, []uint64{0, 1}},
+		{CommandCtlItem{T: ItemCommandCtl, Task: id, Action: CommandActionAdd, Ops: []uint64{3}, Payload: id,
+			File: &FileOffer{Xfer: id, Name: "n", Size: 1, SHA256: bytes.Repeat([]byte{2}, 32)}}, 34,
+			[]uint64{0, 1, 2, 3, 4, 5}},
 		{mediaStreamWire{Tracks: []mediaTrackWire{{ID: 1}}, Title: "t", X: map[string]any{"k": 1}}, -1, []uint64{1, 2, 3}},
 		{mediaTrackWire{ID: 1, Kind: 2, Codec: 1, Label: "l", Width: 1, Height: 1, FPS: 1, Rate: 1, Channels: 1, X: map[string]any{"k": 1}}, -1,
 			[]uint64{1, 2, 3, 4, 5, 6, 7, 8, 9, 10}},
@@ -122,6 +127,7 @@ func TestRegistry(t *testing.T) {
 		"entry types":     {EntryDir, EntryFile, EntryLink, EntryOther},
 		"listing errors":  {ListingErrDenied, ListingErrNotFound, ListingErrOther},
 		"machine sources": {MachineSMBIOSUUID, MachineMacUUID, MachineBSDHostUUID, MachineLinuxMachineID, MachineWinMachineGUID, MachineContainer, MachineDomainSID, MachineHostname, MachineKept, MachineEphemeral, MachineSSHHostKey},
+		"command actions": {CommandActionAdd, CommandActionRemove},
 	} {
 		for i, n := range got {
 			if n != i+1 {
@@ -139,6 +145,11 @@ func TestRegistry(t *testing.T) {
 		MachineSourceName(MachineSSHHostKey): "ssh-host-key", LinkFailName(LinkFailLogin): "login",
 		LinkFailName(LinkFailHostKey): "host_key",
 		EntryTypeName(EntryLink):      "link", EntryTypeName(9): "other",
+		ItemName(ItemCommandUpdate):            "command_update",
+		ItemName(ItemCommandCtl):               "command_ctl",
+		CommandActionName(CommandActionAdd):    "add",
+		CommandActionName(CommandActionRemove): "remove",
+		CommandActionName(9):                   "action 9",
 	} {
 		if got != want {
 			t.Errorf("name %q, want %q", got, want)

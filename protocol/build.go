@@ -158,6 +158,10 @@ type BuildSchema struct {
 	// new sessions of the factory's minion builds ignore by default. Optional;
 	// refused on a pure-bundle schema.
 	DefaultFeedbackIgnores []string `json:"default_feedback_ignores,omitempty"`
+	// DynamicCommands declares default runtime command loading/unloading
+	// support for the factory's minion targets and commands
+	// (dynamic_commands.go). Optional; refused on a pure-bundle schema.
+	DynamicCommands *BuildDynamicCommands `json:"dynamic_commands,omitempty"`
 }
 
 // ErrorCode is one of a factory's error codes (BuildSchema.ErrorCodes).
@@ -286,6 +290,9 @@ type BuildTarget struct {
 	// default on new sessions of this target, merged with
 	// BuildSchema.DefaultFeedbackIgnores. Optional; refused on bundle targets.
 	DefaultFeedbackIgnores []string `json:"default_feedback_ignores,omitempty"`
+	// DynamicCommands overrides BuildSchema.DynamicCommands for commands on
+	// this target (dynamic_commands.go). Optional; refused on bundle targets.
+	DynamicCommands *DynamicCommandsOverride `json:"dynamic_commands,omitempty"`
 }
 
 // BuildCommand is a command a factory's minions can be built with. An
@@ -389,6 +396,10 @@ type BuildCommand struct {
 	// short-lived task token (lgf_...) for core's API in the task's operation.
 	// Valid only when Preprocess, Postprocess or Composite is true.
 	APIScopes []string `json:"api_scopes,omitempty"`
+	// DynamicCommands overrides target and schema dynamic command flags for
+	// this command alone (dynamic_commands.go). Optional; refused on op-less
+	// composites.
+	DynamicCommands *DynamicCommandsOverride `json:"dynamic_commands,omitempty"`
 }
 
 // CanOpen reports whether the command's minion opens kind (OpenTCP,
@@ -730,6 +741,9 @@ func ValidateBuildSchema(s BuildSchema) error {
 	if err := validateDefaultFeedbackIgnores(s.DefaultFeedbackIgnores); err != nil {
 		return fmt.Errorf("default_feedback_ignores: %w", err)
 	}
+	if err := validateSchemaDynamicCommands(s.DynamicCommands); err != nil {
+		return fmt.Errorf("dynamic_commands: %w", err)
+	}
 
 	if len(s.Targets) == 0 {
 		return fmt.Errorf("at least one target is required")
@@ -757,6 +771,9 @@ func ValidateBuildSchema(s BuildSchema) error {
 			}
 			if merged := s.TargetDefaultFeedbackIgnores(t); len(merged) > MaxDefaultFeedbackIgnores {
 				return fmt.Errorf("target %q: too many default_feedback_ignores (%d with schema's > %d)", t.ID, len(merged), MaxDefaultFeedbackIgnores)
+			}
+			if err := validateDynamicCommandsOverride(t.DynamicCommands); err != nil {
+				return fmt.Errorf("target %q: dynamic_commands: %w", t.ID, err)
 			}
 		}
 		if ids[t.ID] {
@@ -855,10 +872,21 @@ const (
 // never goes to a minion as a task, and a schema may not declare it.
 const CommandMaxTasks = "max_tasks"
 
+// CommandLoad and CommandUnload are core's own commands in the console of a
+// session whose build includes the runtime command loader
+// (BuildRequest.CommandLoader): they add and remove minion commands in the
+// live session (CommandCtlItem, dynamic_commands.go). Core runs them and keeps
+// them as tasks; they never go to a minion as TaskItems, and a build schema
+// may not declare them.
+const (
+	CommandLoad   = "load"
+	CommandUnload = "unload"
+)
+
 // CoreCommands are core's own commands: core runs them, they never go to a
 // minion as tasks, and a build schema may not declare them.
 func CoreCommands() []string {
-	return []string{CommandHelp, CommandConnect, CommandDisconnect, CommandMaxTasks}
+	return []string{CommandHelp, CommandConnect, CommandDisconnect, CommandMaxTasks, CommandLoad, CommandUnload}
 }
 
 // IsCoreCommand reports whether id is one of core's own commands, which a
@@ -938,6 +966,9 @@ func validateBuildCommand(c BuildCommand, targets map[string]bool) error {
 		return err
 	}
 	if err := validateTaskProcessing(c); err != nil {
+		return err
+	}
+	if err := validateCommandDynamicCommands(c); err != nil {
 		return err
 	}
 	if len(c.APIScopes) > 0 {
