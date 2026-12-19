@@ -285,6 +285,8 @@ func validatePureBundleSchema(s BuildSchema) error {
 		return fmt.Errorf("default_feedback_ignores: a schema of bundle targets alone has no sessions")
 	case s.DynamicCommands != nil:
 		return fmt.Errorf("dynamic_commands: a schema of bundle targets alone builds no minions")
+	case s.HelloHook != nil:
+		return fmt.Errorf("hello_hook: a schema of bundle targets alone has no sessions")
 	}
 	return nil
 }
@@ -311,6 +313,8 @@ func validateTargetBundle(t BuildTarget) error {
 			return fmt.Errorf("default_feedback_ignores: a bundle target has no sessions")
 		case t.DynamicCommands != nil:
 			return fmt.Errorf("dynamic_commands: a bundle target has no sessions")
+		case t.HelloHook != nil:
+			return fmt.Errorf("hello_hook: a bundle target has no sessions")
 		case len(t.Inputs) == 0:
 			return fmt.Errorf("inputs: a bundle target requires at least one input")
 		}

@@ -162,6 +162,10 @@ type BuildSchema struct {
 	// support for the factory's minion targets and commands
 	// (dynamic_commands.go). Optional; refused on a pure-bundle schema.
 	DynamicCommands *BuildDynamicCommands `json:"dynamic_commands,omitempty"`
+	// HelloHook declares a default factory.hello hook for the factory's
+	// minion targets (hello_hook.go). Optional; refused on a pure-bundle
+	// schema.
+	HelloHook *BuildHelloHook `json:"hello_hook,omitempty"`
 }
 
 // ErrorCode is one of a factory's error codes (BuildSchema.ErrorCodes).
@@ -293,6 +297,10 @@ type BuildTarget struct {
 	// DynamicCommands overrides BuildSchema.DynamicCommands for commands on
 	// this target (dynamic_commands.go). Optional; refused on bundle targets.
 	DynamicCommands *DynamicCommandsOverride `json:"dynamic_commands,omitempty"`
+	// HelloHook replaces BuildSchema.HelloHook for builds of this target
+	// (hello_hook.go; Enabled=false opts out). Optional; refused on bundle
+	// targets.
+	HelloHook *BuildHelloHook `json:"hello_hook,omitempty"`
 }
 
 // BuildCommand is a command a factory's minions can be built with. An
@@ -744,6 +752,11 @@ func ValidateBuildSchema(s BuildSchema) error {
 	if err := validateSchemaDynamicCommands(s.DynamicCommands); err != nil {
 		return fmt.Errorf("dynamic_commands: %w", err)
 	}
+	if s.HelloHook != nil {
+		if err := s.HelloHook.Validate(); err != nil {
+			return fmt.Errorf("hello_hook: %w", err)
+		}
+	}
 
 	if len(s.Targets) == 0 {
 		return fmt.Errorf("at least one target is required")
@@ -774,6 +787,11 @@ func ValidateBuildSchema(s BuildSchema) error {
 			}
 			if err := validateDynamicCommandsOverride(t.DynamicCommands); err != nil {
 				return fmt.Errorf("target %q: dynamic_commands: %w", t.ID, err)
+			}
+			if t.HelloHook != nil {
+				if err := t.HelloHook.Validate(); err != nil {
+					return fmt.Errorf("target %q: hello_hook: %w", t.ID, err)
+				}
 			}
 		}
 		if ids[t.ID] {

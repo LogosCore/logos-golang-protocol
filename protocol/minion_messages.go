@@ -482,10 +482,23 @@ func (u ConnectionUpdateItem) Validate() error {
 	return nil
 }
 
-// HelloResponseItem is core's answer to a hello: the session id, raw bytes.
+// HelloResponseItem is core's answer to a hello: the session id (raw bytes)
+// and optional factory-defined data bytes from factory.hello (hello_hook.go).
 type HelloResponseItem struct {
-	T   int    `cbor:"0,keyasint"`
-	SID []byte `cbor:"1,keyasint"`
+	T    int    `cbor:"0,keyasint"`
+	SID  []byte `cbor:"1,keyasint"`
+	Data []byte `cbor:"2,keyasint,omitempty"`
+}
+
+// Validate checks a HelloResponseItem's session id and optional data size.
+func (r HelloResponseItem) Validate() error {
+	switch {
+	case len(r.SID) != 16:
+		return errors.New("hello_response: sid is 16 bytes")
+	case len(r.Data) > MaxHelloResponseData:
+		return fmt.Errorf("hello_response: data is %d bytes at most", MaxHelloResponseData)
+	}
+	return nil
 }
 
 // RehelloItem asks the minion for a hello (core → minion): it answers

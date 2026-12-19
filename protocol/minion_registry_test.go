@@ -49,7 +49,7 @@ func TestRegistry(t *testing.T) {
 			Failover: &HelloConnectionFailover{Auto: &yes, FailAfter: 1}, MaxMessage: 1}, -1, []uint64{1, 2, 4, 5, 6, 7, 8}},
 		{HelloConnectionFailover{Auto: &yes, FailAfter: 1}, -1, []uint64{1, 2}},
 		{Sleep{1, 2}, -1, []uint64{1, 2}},
-		{HelloResponseItem{T: ItemHelloResponse, SID: id}, 4, []uint64{0, 1}},
+		{HelloResponseItem{T: ItemHelloResponse, SID: id, Data: id}, 4, []uint64{0, 1, 2}},
 		{SleepUpdateItem{T: ItemSleepUpdate, Interval: 1, Jitter: 2}, 5, []uint64{0, 1, 2}},
 		{GetTasksItem{T: ItemGetTasks, Max: &one}, 7, []uint64{0, 1}},
 		{TaskItem{T: ItemTask, Task: id, Cmd: 3, Args: Args{1: 1}}, 8, []uint64{0, 1, 2, 3}},
