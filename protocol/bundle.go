@@ -51,6 +51,10 @@ type BuildInput struct {
 	// AllowFiles permits user-provided BuildFiles in this slot alongside or
 	// instead of Logos builds.
 	AllowFiles bool `json:"allow_files,omitempty"`
+	// RequireBuildFilename requires operators (and recipe edges) to supply an
+	// explicit filename override whenever binding a Logos build to this slot
+	// (user-uploaded BuildFiles may keep their uploaded filename).
+	RequireBuildFilename bool `json:"require_build_filename,omitempty"`
 	// AcceptFiles restricts accepted file extensions (.bin, .zip) and MIME
 	// types when AllowFiles is true (same rules as FieldSpec.Accept).
 	AcceptFiles []string `json:"accept_files,omitempty"`

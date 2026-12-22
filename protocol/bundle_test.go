@@ -456,12 +456,13 @@ func TestBuildInputAllowFilesSchemaAndRequestValidation(t *testing.T) {
 					PlatformFrom: "payload",
 					Inputs: []BuildInput{
 						{
-							Key:         "payload",
-							Label:       "PIC Payload",
-							Required:    true,
-							AllowFiles:  true,
-							AcceptFiles: []string{".bin", "application/octet-stream"},
-							MaxFileSize: 1 << 20,
+							Key:                  "payload",
+							Label:                "PIC Payload",
+							Required:             true,
+							AllowFiles:           true,
+							RequireBuildFilename: true,
+							AcceptFiles:          []string{".bin", "application/octet-stream"},
+							MaxFileSize:          1 << 20,
 							Accepts: &ArtifactAccepts{
 								Formats:   []string{FormatBin},
 								Platforms: []string{"windows/any"},
