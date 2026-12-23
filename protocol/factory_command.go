@@ -74,6 +74,9 @@ type FactoryCommand struct {
 	// granting factory.command a rolling task token (lgf_...) for core's API
 	// in the task's operation.
 	APIScopes []string `json:"api_scopes,omitempty"`
+	// RowActions are optional follow-up commands offered on each row when
+	// Result is ResultTable (table_row_actions.go).
+	RowActions []TableRowAction `json:"row_actions,omitempty"`
 }
 
 // FactoryCommand returns the factory command with id, if declared.

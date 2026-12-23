@@ -408,6 +408,9 @@ type BuildCommand struct {
 	// this command alone (dynamic_commands.go). Optional; refused on op-less
 	// composites.
 	DynamicCommands *DynamicCommandsOverride `json:"dynamic_commands,omitempty"`
+	// RowActions are optional follow-up commands offered on each row of a
+	// ResultTable command (table_row_actions.go).
+	RowActions []TableRowAction `json:"row_actions,omitempty"`
 }
 
 // CanOpen reports whether the command's minion opens kind (OpenTCP,
@@ -861,6 +864,9 @@ func ValidateBuildSchema(s BuildSchema) error {
 		return err
 	}
 	if err := validateFactoryCommands(s); err != nil {
+		return err
+	}
+	if err := validateTableRowActions(s); err != nil {
 		return err
 	}
 	return validateErrorCodes(s)
