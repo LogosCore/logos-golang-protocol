@@ -26,6 +26,10 @@ const (
 	// ResultFileDownload is a file the minion sent core (FileDownload):
 	// core keeps the file, the data says which one.
 	ResultFileDownload = "file_download"
+	// ResultMassFileDownload is a task that sends multiple files from the
+	// host to core (MassFileDownload): each file travels in its own transfer,
+	// and the data says where the collection stands.
+	ResultMassFileDownload = "mass_file_download"
 	// ResultFileUpload is a file core sent the minion (FileUpload): the
 	// data says where it went.
 	ResultFileUpload = "file_upload"
@@ -510,8 +514,9 @@ func tunnelCoreParams(action string, fronts []EnumOption) []FieldSpec {
 
 // results are the results this version defines.
 var results = map[string]bool{
-	ResultDirListing:    true,
-	ResultFileDownload:  true,
+	ResultDirListing:       true,
+	ResultFileDownload:     true,
+	ResultMassFileDownload: true,
 	ResultFileUpload:    true,
 	ResultFileStream:    true,
 	ResultDirWalk:       true,
@@ -880,4 +885,35 @@ func ReadDirWalk(_ uint64, data cbor.RawMessage) (*DirWalk, error) {
 		return nil, errors.New("dir_walk: root names the directory walked")
 	}
 	return &w, nil
+}
+
+// MassFileDownload is a mass_file_download part's data: where a multi-file
+// collection stands. Each part says it whole (the latest part's is the
+// task's): optional walk root, how many files matched, were downloaded,
+// failed or were skipped, total bytes sent so far, optional walk counters,
+// and the path currently being read or sent, left out once it ended.
+type MassFileDownload struct {
+	// Root is the directory walked, absolute, as the host writes it (optional;
+	// omitted for non-walk collectors).
+	Root       string `cbor:"root,omitempty" json:"root,omitempty"`
+	Matched    uint64 `cbor:"matched" json:"matched"`
+	Downloaded uint64 `cbor:"downloaded" json:"downloaded"`
+	Bytes      uint64 `cbor:"bytes" json:"bytes"`
+	Failed     uint64 `cbor:"failed,omitempty" json:"failed,omitempty"`
+	Skipped    uint64 `cbor:"skipped,omitempty" json:"skipped,omitempty"`
+	Folders    uint64 `cbor:"folders,omitempty" json:"folders,omitempty"`
+	Entries    uint64 `cbor:"entries,omitempty" json:"entries,omitempty"`
+	Unread     uint64 `cbor:"unread,omitempty" json:"unread,omitempty"`
+	Current    string `cbor:"current,omitempty" json:"current,omitempty"`
+	// X holds a factory's own fields.
+	X map[string]any `cbor:"x,omitempty" json:"x,omitempty"`
+}
+
+// ReadMassFileDownload decodes a mass_file_download part's data and checks it.
+func ReadMassFileDownload(_ uint64, data cbor.RawMessage) (*MassFileDownload, error) {
+	var m MassFileDownload
+	if err := cborDec.Unmarshal(data, &m); err != nil {
+		return nil, fmt.Errorf("mass_file_download: %w", err)
+	}
+	return &m, nil
 }

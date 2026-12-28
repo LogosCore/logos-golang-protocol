@@ -245,7 +245,8 @@ func TestRenderMode(t *testing.T) {
 func TestResultDataWire(t *testing.T) {
 	xfer, sum := bytes.Repeat([]byte{2}, 16), bytes.Repeat([]byte{3}, 32)
 	for result, v := range map[string]any{
-		ResultFileDownload: FileDownload{Xfer: xfer, Path: "/etc/hosts", Size: 9, SHA256: sum, X: map[string]any{"k": "v"}},
+		ResultFileDownload:     FileDownload{Xfer: xfer, Path: "/etc/hosts", Size: 9, SHA256: sum, X: map[string]any{"k": "v"}},
+		ResultMassFileDownload: &MassFileDownload{Root: "/home", Matched: 5, Downloaded: 3, Bytes: 4096, Failed: 1, Skipped: 2, Folders: 4, Entries: 20, Unread: 1, Current: "/home/a.txt", X: map[string]any{"filter": "*.txt"}},
 		ResultFileUpload:   &FileUpload{Xfer: xfer, Path: "/tmp/a", Size: 9, SHA256: sum},
 		ResultFileStream:   FileStream{Xfer: xfer, Path: "/big", Size: 1 << 40},
 		ResultScreenshot:   &Screenshot{Xfer: xfer, Size: 9, SHA256: sum, Width: 3840, Height: 2160, Display: "HDMI-1"},
@@ -274,6 +275,12 @@ func TestResultDataWire(t *testing.T) {
 		case ResultFileDownload:
 			if f, err := ReadFileDownload(0, named); err != nil || f.Path != "/etc/hosts" || f.X["k"] != "v" {
 				t.Errorf("download: %+v %v", f, err)
+			}
+		case ResultMassFileDownload:
+			if m, err := ReadMassFileDownload(0, named); err != nil || m.Root != "/home" || m.Matched != 5 || m.Downloaded != 3 ||
+				m.Bytes != 4096 || m.Failed != 1 || m.Skipped != 2 || m.Folders != 4 || m.Entries != 20 || m.Unread != 1 ||
+				m.Current != "/home/a.txt" || m.X["filter"] != "*.txt" {
+				t.Errorf("mass file download: %+v %v", m, err)
 			}
 		case ResultFileUpload:
 			if f, err := ReadFileUpload(0, named); err != nil || f.Path != "/tmp/a" {

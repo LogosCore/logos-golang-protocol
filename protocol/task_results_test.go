@@ -14,6 +14,7 @@ func TestCommandResultsAndActions(t *testing.T) {
 		"neither":                 {ID: "ls"},
 		"a result alone":          {ID: "find", Result: ResultDirListing, Params: []FieldSpec{{Key: "name", Type: FieldString, Required: true}}},
 		"a screenshot":            {ID: "screenshot", Result: ResultScreenshot, Params: []FieldSpec{{Key: "display", Type: FieldString}}},
+		"a mass file download":    {ID: "collect", Result: ResultMassFileDownload, Params: []FieldSpec{{Key: "path", Type: FieldString}, {Key: ParamMaxRate, Type: FieldBytes, Default: 0}}},
 		"list_dir":                listDir(path),
 		"list_dir, path required": listDir(FieldSpec{Key: "path", Type: FieldString, Required: true}),
 		"list_dir, more with defaults": listDir(FieldSpec{Key: "all", Type: FieldBool, Default: false}, path,
@@ -27,7 +28,7 @@ func TestCommandResultsAndActions(t *testing.T) {
 		c    BuildCommand
 		want string
 	}{
-		"unknown result":    {BuildCommand{ID: "ls", Result: "dir_listng"}, `result "dir_listng" is not one core knows (dir_listing, dir_walk, event_sequence, file_download, file_stream, file_upload, media_stream, process_list, reg_key, reg_users, reg_walk, screenshot, table, volumes)`},
+		"unknown result":    {BuildCommand{ID: "ls", Result: "dir_listng"}, `result "dir_listng" is not one core knows (dir_listing, dir_walk, event_sequence, file_download, file_stream, file_upload, mass_file_download, media_stream, process_list, reg_key, reg_users, reg_walk, screenshot, table, volumes)`},
 		"unknown action":    {BuildCommand{ID: "ls", Action: "list"}, `action "list" is not one core knows (add_connection, create_reg_key, delegate, delete_path, delete_reg_key, delete_reg_value, download_file, edit_connection, kill_process, list_dir, list_processes, list_reg_key, list_reg_users, list_volumes, remove_connection, reverse_delegate, reverse_tunnel, search_reg, set_reg_value, stream_file, switch_connection, tunnel, upload_file, upload_stream, walk_dir, walk_reg)`},
 		"no path":           {listDir(), `action "list_dir" takes a string param "path"`},
 		"path not a string": {listDir(FieldSpec{Key: "path", Type: FieldInt}), `takes a string param "path"`},
@@ -365,5 +366,41 @@ func TestProcessList(t *testing.T) {
 	if err := validateResultAction(BuildCommand{ID: "ps", Action: ActionListProcesses, Result: ResultVolumes}); err == nil ||
 		!strings.Contains(err.Error(), `needs result "process_list"`) {
 		t.Fatalf("a list_processes command without its result: %v", err)
+	}
+}
+
+func TestMassFileDownload(t *testing.T) {
+	if !KnownResult(ResultMassFileDownload) {
+		t.Fatal("mass_file_download is not a known result")
+	}
+	// Non-walk collector (no root): valid.
+	data, err := ResultData(MassFileDownload{Matched: 2, Downloaded: 2, Bytes: 128})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := ReadMassFileDownload(0, data)
+	if err != nil || got.Root != "" || got.Matched != 2 || got.Downloaded != 2 || got.Bytes != 128 {
+		t.Fatalf("read without root: %+v %v", got, err)
+	}
+	// Wire round-trip (value form) + NamedResultData.
+	wire, err := WireResultData(MassFileDownload{Root: `C:\Users`, Matched: 10, Downloaded: 4, Bytes: 1024, Failed: 1, Skipped: 3, Folders: 5, Entries: 50, Unread: 2, Current: `C:\Users\a.docx`})
+	if err != nil {
+		t.Fatal(err)
+	}
+	named, err := NamedResultData(ResultMassFileDownload, wire)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err = ReadMassFileDownload(1, named)
+	if err != nil || got.Root != `C:\Users` || got.Matched != 10 || got.Downloaded != 4 || got.Bytes != 1024 ||
+		got.Failed != 1 || got.Skipped != 3 || got.Folders != 5 || got.Entries != 50 || got.Unread != 2 || got.Current != `C:\Users\a.docx` {
+		t.Fatalf("wire round-trip: %+v %v", got, err)
+	}
+	// Invalid CBOR fails.
+	if _, err := ReadMassFileDownload(0, []byte{0x01}); err == nil {
+		t.Fatal("non-map CBOR passed ReadMassFileDownload")
+	}
+	if _, err := NamedResultData(ResultMassFileDownload, []byte{0x01}); err == nil {
+		t.Fatal("non-map CBOR passed NamedResultData")
 	}
 }

@@ -20,6 +20,20 @@ type fileDownloadWire struct {
 	X      map[string]any `cbor:"5,keyasint,omitempty"`
 }
 
+type massFileDownloadWire struct {
+	Root       string         `cbor:"1,keyasint,omitempty"`
+	Matched    uint64         `cbor:"2,keyasint"`
+	Downloaded uint64         `cbor:"3,keyasint"`
+	Bytes      uint64         `cbor:"4,keyasint"`
+	Failed     uint64         `cbor:"5,keyasint,omitempty"`
+	Skipped    uint64         `cbor:"6,keyasint,omitempty"`
+	Folders    uint64         `cbor:"7,keyasint,omitempty"`
+	Entries    uint64         `cbor:"8,keyasint,omitempty"`
+	Unread     uint64         `cbor:"9,keyasint,omitempty"`
+	Current    string         `cbor:"10,keyasint,omitempty"`
+	X          map[string]any `cbor:"11,keyasint,omitempty"`
+}
+
 type fileUploadWire struct {
 	Xfer   []byte         `cbor:"1,keyasint"`
 	Path   string         `cbor:"2,keyasint"`
@@ -378,6 +392,10 @@ func WireResultData(v any) (cbor.RawMessage, error) {
 		v = fileDownloadWire(d)
 	case *FileDownload:
 		v = fileDownloadWire(*d)
+	case MassFileDownload:
+		v = massFileDownloadWire(d)
+	case *MassFileDownload:
+		v = massFileDownloadWire(*d)
 	case FileUpload:
 		v = fileUploadWire(d)
 	case *FileUpload:
@@ -424,6 +442,10 @@ func NamedResultData(result string, data cbor.RawMessage) (cbor.RawMessage, erro
 		var w fileDownloadWire
 		err = cborDec.Unmarshal(data, &w)
 		named = FileDownload(w)
+	case ResultMassFileDownload:
+		var w massFileDownloadWire
+		err = cborDec.Unmarshal(data, &w)
+		named = MassFileDownload(w)
 	case ResultFileUpload:
 		var w fileUploadWire
 		err = cborDec.Unmarshal(data, &w)
