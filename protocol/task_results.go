@@ -537,6 +537,11 @@ var results = map[string]bool{
 // the file browser).
 type CommandAction struct {
 	Params map[string]FieldType
+	// OptionalParams are params a command of the action may optionally declare
+	// (e.g. credential on file actions for unmounted SMB network shares):
+	// when declared, they must have the given type and Required == false; when
+	// omitted, the command is valid without them.
+	OptionalParams map[string]FieldType
 	// ByOpen are params a command takes for what it opens (its Opens), beside
 	// Params: required, of their types, in a command that opens that kind,
 	// and declared by none that does not (a reverse tunnel's udp, in the
@@ -561,17 +566,19 @@ func IsCoreParam(action, key string) bool {
 	return ok && slices.ContainsFunc(a.Adds, func(p FieldSpec) bool { return p.Key == key })
 }
 
+var fileActionOptional = map[string]FieldType{ParamCredential: FieldCredential}
+
 // actions are the actions this version defines.
 var actions = map[string]CommandAction{
-	ActionListDir:      {Params: map[string]FieldType{"path": FieldString}, Result: ResultDirListing},
-	ActionDownloadFile: {Params: map[string]FieldType{"path": FieldString, ParamMaxRate: FieldBytes}, Result: ResultFileDownload},
+	ActionListDir:      {Params: map[string]FieldType{"path": FieldString}, OptionalParams: fileActionOptional, Result: ResultDirListing},
+	ActionDownloadFile: {Params: map[string]FieldType{"path": FieldString, ParamMaxRate: FieldBytes}, OptionalParams: fileActionOptional, Result: ResultFileDownload},
 	ActionUploadFile: {Params: map[string]FieldType{"path": FieldString, "file": FieldFile, "overwrite": FieldBool, ParamMaxRate: FieldBytes},
-		Result: ResultFileUpload},
-	ActionStreamFile: {Params: map[string]FieldType{"path": FieldString, ParamMaxRate: FieldBytes}, Result: ResultFileStream},
+		OptionalParams: fileActionOptional, Result: ResultFileUpload},
+	ActionStreamFile: {Params: map[string]FieldType{"path": FieldString, ParamMaxRate: FieldBytes}, OptionalParams: fileActionOptional, Result: ResultFileStream},
 	ActionUploadStream: {Params: map[string]FieldType{"path": FieldString, "stream": FieldStream, "overwrite": FieldBool, ParamMaxRate: FieldBytes},
-		Result: ResultFileUpload},
-	ActionDeletePath:       {Params: map[string]FieldType{"path": FieldString, "recursive": FieldBool}},
-	ActionWalkDir:          {Params: map[string]FieldType{"path": FieldString}, Result: ResultDirWalk},
+		OptionalParams: fileActionOptional, Result: ResultFileUpload},
+	ActionDeletePath: {Params: map[string]FieldType{"path": FieldString, "recursive": FieldBool}, OptionalParams: fileActionOptional},
+	ActionWalkDir:    {Params: map[string]FieldType{"path": FieldString}, OptionalParams: fileActionOptional, Result: ResultDirWalk},
 	ActionListVolumes:      {Result: ResultVolumes},
 	ActionListRegUsers:     {Result: ResultRegUsers},
 	ActionListRegKey:       {Params: map[string]FieldType{"path": FieldString, "user": FieldString}, Result: ResultRegKey},
@@ -611,6 +618,9 @@ var actions = map[string]CommandAction{
 // its Params, or one of ByOpen for a kind c opens.
 func actionParam(spec CommandAction, c BuildCommand, key string) bool {
 	if _, own := spec.Params[key]; own {
+		return true
+	}
+	if _, opt := spec.OptionalParams[key]; opt {
 		return true
 	}
 	for open, params := range spec.ByOpen {
@@ -677,6 +687,18 @@ func validateResultAction(c BuildCommand) error {
 		i := slices.IndexFunc(c.Params, func(p FieldSpec) bool { return p.Key == k })
 		if i < 0 || c.Params[i].Type != spec.Params[k] {
 			return fmt.Errorf("action %q takes a %s param %q", c.Action, spec.Params[k], k)
+		}
+	}
+	for _, k := range keysOf(spec.OptionalParams) {
+		i := slices.IndexFunc(c.Params, func(p FieldSpec) bool { return p.Key == k })
+		if i < 0 {
+			continue
+		}
+		if c.Params[i].Type != spec.OptionalParams[k] {
+			return fmt.Errorf("action %q optional param %q must be of type %s", c.Action, k, spec.OptionalParams[k])
+		}
+		if c.Params[i].Required {
+			return fmt.Errorf("action %q optional param %q cannot be required", c.Action, k)
 		}
 	}
 	for _, p := range c.Params {

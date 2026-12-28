@@ -19,6 +19,7 @@ func TestCommandResultsAndActions(t *testing.T) {
 		"list_dir, path required": listDir(FieldSpec{Key: "path", Type: FieldString, Required: true}),
 		"list_dir, more with defaults": listDir(FieldSpec{Key: "all", Type: FieldBool, Default: false}, path,
 			FieldSpec{Key: "depth", Type: FieldInt, Required: true, Default: 1}),
+		"list_dir, optional credential": listDir(path, FieldSpec{Key: ParamCredential, Type: FieldCredential}),
 	} {
 		if err := validateBuildCommand(c, nil); err != nil {
 			t.Errorf("%s: %v", name, err)
@@ -37,6 +38,10 @@ func TestCommandResultsAndActions(t *testing.T) {
 			`param "depth" needs a default`},
 		"action without its result": {BuildCommand{ID: "ls", Action: ActionListDir, Params: []FieldSpec{path}},
 			`action "list_dir" needs result "dir_listing"`},
+		"optional credential wrong type": {listDir(path, FieldSpec{Key: ParamCredential, Type: FieldString, Default: ""}),
+			`action "list_dir" optional param "credential" must be of type credential`},
+		"optional credential required": {listDir(path, FieldSpec{Key: ParamCredential, Type: FieldCredential, Required: true}),
+			`action "list_dir" optional param "credential" cannot be required`},
 	} {
 		err := validateBuildCommand(tc.c, nil)
 		if err == nil || !strings.Contains(err.Error(), tc.want) {
