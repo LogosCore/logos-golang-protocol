@@ -1057,9 +1057,15 @@ func validateBuildCommand(c BuildCommand, targets map[string]bool) error {
 			return fmt.Errorf("duplicate param %q", p.Key)
 		}
 		params[p.Key] = true
+		// A preprocessed command with wire_params may accept multiple operator
+		// file params (the factory reads them in factory.preprocess); the
+		// one-file-per-task minion limit is still enforced on WireParams in
+		// validateTaskProcessing.
 		if p.Type == FieldFile || p.Type == FieldStream {
-			if files++; files > 1 {
-				return fmt.Errorf("param %q: a command takes one file or stream param at most", p.Key)
+			if !c.Preprocess || len(c.WireParams) == 0 {
+				if files++; files > 1 {
+					return fmt.Errorf("param %q: a command takes one file or stream param at most", p.Key)
+				}
 			}
 		}
 	}

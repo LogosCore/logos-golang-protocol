@@ -99,6 +99,16 @@ func TestCommandFileParam(t *testing.T) {
 	if err := validateBuildCommand(two, nil); err == nil || !strings.Contains(err.Error(), "one file or stream param at most") {
 		t.Fatalf("two: %v", err)
 	}
+	// A preprocessed command with wire_params may take multiple operator file
+	// params (read by the factory); wire_params still enforces one file at most.
+	twoPre := BuildCommand{
+		ID: "mass_download", Op: 1, Preprocess: true,
+		Params:     []FieldSpec{file, {Key: "progress", Type: FieldFile}},
+		WireParams: []FieldSpec{{Key: "paths", Num: 1, Type: FieldStringList}},
+	}
+	if err := validateBuildCommand(twoPre, nil); err != nil {
+		t.Fatalf("twoPre: %v", err)
+	}
 	if err := validateFieldSpec(file); err == nil {
 		t.Fatal("a file field outside build schemas")
 	}
