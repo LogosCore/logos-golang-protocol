@@ -16,8 +16,8 @@ const FactoryTaskTokenPrefix = "lgf_"
 const (
 	ScopeSessionRead       = "session:read"
 	ScopeBuildRead         = "build:read"
-	ScopeHostsRead         = "hosts:read"
-	ScopeHostsWrite        = "hosts:write"
+	ScopeMachinesRead      = "machines:read"
+	ScopeMachinesWrite     = "machines:write"
 	ScopeCredentialsRead   = "credentials:read"
 	ScopeCredentialsWrite  = "credentials:write"
 	ScopeHashesRead        = "hashes:read"
@@ -37,8 +37,8 @@ const (
 var apiScopesOrder = []string{
 	ScopeSessionRead,
 	ScopeBuildRead,
-	ScopeHostsRead,
-	ScopeHostsWrite,
+	ScopeMachinesRead,
+	ScopeMachinesWrite,
 	ScopeCredentialsRead,
 	ScopeCredentialsWrite,
 	ScopeHashesRead,
@@ -58,8 +58,8 @@ var apiScopesOrder = []string{
 var knownAPIScopes = map[string]bool{
 	ScopeSessionRead:       true,
 	ScopeBuildRead:         true,
-	ScopeHostsRead:         true,
-	ScopeHostsWrite:        true,
+	ScopeMachinesRead:      true,
+	ScopeMachinesWrite:     true,
 	ScopeCredentialsRead:   true,
 	ScopeCredentialsWrite:  true,
 	ScopeHashesRead:        true,

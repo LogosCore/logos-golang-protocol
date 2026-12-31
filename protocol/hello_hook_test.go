@@ -30,7 +30,7 @@ func TestBuildHelloHookValidationAndResolution(t *testing.T) {
 		Required:  false,
 		Rehello:   true,
 		Timeout:   "7s",
-		APIScopes: []string{ScopeHostsWrite, ScopeTimelineWrite},
+		APIScopes: []string{ScopeMachinesWrite, ScopeTimelineWrite},
 	}
 	s.Targets[1].HelloHook = &BuildHelloHook{Enabled: Bool(false)}
 
@@ -71,12 +71,12 @@ func TestBuildHelloHookInvalidDeclarations(t *testing.T) {
 		{"disabled with required", BuildHelloHook{Enabled: Bool(false), Required: true}},
 		{"disabled with rehello", BuildHelloHook{Enabled: Bool(false), Rehello: true}},
 		{"disabled with timeout", BuildHelloHook{Enabled: Bool(false), Timeout: "2s"}},
-		{"disabled with scopes", BuildHelloHook{Enabled: Bool(false), APIScopes: []string{ScopeHostsRead}}},
+		{"disabled with scopes", BuildHelloHook{Enabled: Bool(false), APIScopes: []string{ScopeMachinesRead}}},
 		{"timeout too short", BuildHelloHook{Timeout: "50ms"}},
 		{"timeout too long", BuildHelloHook{Timeout: "31s"}},
 		{"timeout bad duration", BuildHelloHook{Timeout: "notaduration"}},
 		{"unknown api scope", BuildHelloHook{APIScopes: []string{"nope:read"}}},
-		{"duplicate api scope", BuildHelloHook{APIScopes: []string{ScopeHostsRead, ScopeHostsRead}}},
+		{"duplicate api scope", BuildHelloHook{APIScopes: []string{ScopeMachinesRead, ScopeMachinesRead}}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -184,7 +184,7 @@ func TestFactoryHelloRequestAndReplyValidation(t *testing.T) {
 		Platform:     "windows/amd64",
 		MaxDataBytes: MaxHelloResponseData,
 		Hello:        FactoryHelloInfo{OS: "windows", Arch: "amd64"},
-		APIScopes:    []string{ScopeHostsRead, ScopeHostsWrite},
+		APIScopes:    []string{ScopeMachinesRead, ScopeMachinesWrite},
 	}
 	if err := req.Validate(); err != nil {
 		t.Fatalf("valid request rejected: %v", err)

@@ -10,7 +10,7 @@ import (
 func TestAPIScopesValidationAndExpansion(t *testing.T) {
 	all := []string{
 		ScopeSessionRead, ScopeBuildRead,
-		ScopeHostsRead, ScopeHostsWrite,
+		ScopeMachinesRead, ScopeMachinesWrite,
 		ScopeCredentialsRead, ScopeCredentialsWrite,
 		ScopeHashesRead, ScopeHashesWrite,
 		ScopeWikiRead, ScopeWikiWrite,
@@ -30,15 +30,15 @@ func TestAPIScopesValidationAndExpansion(t *testing.T) {
 	if err := ValidateAPIScopes(all); err != nil {
 		t.Fatalf("ValidateAPIScopes(all): %v", err)
 	}
-	if err := ValidateAPIScopes([]string{ScopeHostsRead, ScopeHostsRead}); err == nil {
+	if err := ValidateAPIScopes([]string{ScopeMachinesRead, ScopeMachinesRead}); err == nil {
 		t.Fatal("expected duplicate scope error")
 	}
 	if err := ValidateAPIScopes([]string{"unknown:read"}); err == nil {
 		t.Fatal("expected unknown scope error")
 	}
 
-	expanded := ExpandAPIScopes([]string{ScopeWikiWrite, ScopeHostsRead, ScopeWikiRead, ScopeDistributionWrite})
-	wantExpanded := []string{ScopeHostsRead, ScopeWikiRead, ScopeWikiWrite, ScopeDistributionRead, ScopeDistributionWrite}
+	expanded := ExpandAPIScopes([]string{ScopeWikiWrite, ScopeMachinesRead, ScopeWikiRead, ScopeDistributionWrite})
+	wantExpanded := []string{ScopeMachinesRead, ScopeWikiRead, ScopeWikiWrite, ScopeDistributionRead, ScopeDistributionWrite}
 	if strings.Join(expanded, ",") != strings.Join(wantExpanded, ",") {
 		t.Fatalf("ExpandAPIScopes = %v, want %v", expanded, wantExpanded)
 	}
@@ -69,14 +69,14 @@ func TestBuildSchemaAPIScopesValidation(t *testing.T) {
 
 	// Plain command cannot declare api_scopes.
 	if err := ValidateBuildSchema(base(BuildCommand{
-		ID: "plain", Op: 2, Label: "Plain", APIScopes: []string{ScopeHostsWrite},
+		ID: "plain", Op: 2, Label: "Plain", APIScopes: []string{ScopeMachinesWrite},
 	})); err == nil {
 		t.Fatal("expected error for api_scopes on plain command")
 	}
 
 	// Valid on postprocess, preprocess, composite, and factory command.
 	for _, cmd := range []BuildCommand{
-		{ID: "pp", Op: 2, Label: "Post", Postprocess: true, APIScopes: []string{ScopeHostsWrite, ScopeWikiWrite}},
+		{ID: "pp", Op: 2, Label: "Post", Postprocess: true, APIScopes: []string{ScopeMachinesWrite, ScopeWikiWrite}},
 		{ID: "pre", Op: 2, Label: "Pre", Preprocess: true, APIScopes: []string{ScopeCredentialsRead}},
 		{ID: "comp", Op: 2, Label: "Comp", Composite: true, Uses: []string{"ping"}, APIScopes: []string{ScopeSessionRead}},
 	} {
@@ -132,7 +132,7 @@ func TestUnifiedTaskRequestsWithAPIToken(t *testing.T) {
 	post := PostprocessRequest{
 		TaskID: taskID, OperationID: opID, SessionID: sessID, BuildID: buildID,
 		Deadline: deadline, Command: "run", Target: "linux", Platform: "linux/amd64", OS: "linux",
-		UploadURL: uploadURL, APIToken: FactoryTaskTokenPrefix + "tok", APIScopes: []string{ScopeHostsRead, ScopeHostsWrite},
+		UploadURL: uploadURL, APIToken: FactoryTaskTokenPrefix + "tok", APIScopes: []string{ScopeMachinesRead, ScopeMachinesWrite},
 		Result: PostprocessInput{OK: true},
 	}
 	if err := post.Validate(); err != nil {
