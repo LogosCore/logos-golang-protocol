@@ -102,7 +102,10 @@ const (
 // its command and args as its task item carried them (credentials in place
 // of ids, resolved when the task was queued), so a channel that keeps
 // nothing between calls takes it up again on every connection, as a minion
-// would keep it. None for any other kind.
+// would keep it. None for any other kind. They carry Ops too: the op numbers
+// of the commands the minion holds (empty when every command was unloaded),
+// so the channel runs and updates the build's or session's active command
+// set across calls and opens.
 //
 // An open carries Request, Values, Deadline and Under: the id the minion
 // speaks under on the new connection, 16 bytes, its target's open session's
@@ -143,6 +146,7 @@ type LinkFrame struct {
 	Credentials map[string]Credential `cbor:"12,keyasint,omitempty"`
 	Logins      []LinkLogin           `cbor:"13,keyasint,omitempty"`
 	Acting      *LinkActing           `cbor:"14,keyasint,omitempty"`
+	Ops         *[]uint64             `cbor:"23,keyasint,omitempty"`
 }
 
 // LinkActing is the task whose identity is in effect for the session a
@@ -252,6 +256,10 @@ func (f LinkFrame) Validate() error {
 			return errors.New("link call: acting is an agentless kind's, with keys")
 		case f.Acting != nil && f.Acting.Validate() != nil:
 			return fmt.Errorf("link call: %w", f.Acting.Validate())
+		case f.Ops != nil && f.Keys == nil:
+			return errors.New("link call: ops are an agentless kind's, with keys")
+		case f.Ops != nil && validateLinkOps(*f.Ops) != nil:
+			return fmt.Errorf("link call: %w", validateLinkOps(*f.Ops))
 		}
 		if err := validateGivenCredentials(f.Credentials); err != nil {
 			return fmt.Errorf("link call: %w", err)
@@ -272,13 +280,17 @@ func (f LinkFrame) Validate() error {
 			return errors.New("link open: acting is an agentless kind's, with keys")
 		case f.Acting != nil && f.Acting.Validate() != nil:
 			return fmt.Errorf("link open: %w", f.Acting.Validate())
+		case f.Ops != nil && f.Keys == nil:
+			return errors.New("link open: ops are an agentless kind's, with keys")
+		case f.Ops != nil && validateLinkOps(*f.Ops) != nil:
+			return fmt.Errorf("link open: %w", validateLinkOps(*f.Ops))
 		}
 		if err := validateGivenCredentials(f.Credentials); err != nil {
 			return fmt.Errorf("link open: %w", err)
 		}
 	case LinkAnswer:
 		switch {
-		case f.Values != nil || f.Deadline != 0 || f.Under != nil || f.Keys != nil || f.Credentials != nil || f.Acting != nil:
+		case f.Values != nil || f.Deadline != 0 || f.Under != nil || f.Keys != nil || f.Credentials != nil || f.Acting != nil || f.Ops != nil:
 			return errors.New("link answer: a request's keys")
 		case len(f.Logins) > MaxLinkLogins:
 			return fmt.Errorf("link answer: %d logins at most", MaxLinkLogins)
@@ -319,6 +331,13 @@ func (f LinkFrame) Validate() error {
 		return fmt.Errorf("link frame: type %d", f.Type)
 	}
 	return nil
+}
+
+func validateLinkOps(ops []uint64) error {
+	if ops == nil {
+		return errors.New("ops: nil slice")
+	}
+	return validateMinionOps(ops)
 }
 
 // Excerpt is the start of b, at most MaxLinkExcerpt bytes, for an answer.

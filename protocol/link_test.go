@@ -2,6 +2,7 @@ package protocol
 
 import (
 	"bytes"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -153,5 +154,50 @@ func TestLinkOpenUnderIsSkippable(t *testing.T) {
 	}
 	if err := cborDec.Unmarshal(b, &old); err != nil || old.Type != LinkOpen || old.Request != 4 || old.ID != nil || old.Values["host"] != "h" {
 		t.Fatalf("an older decoder: %+v (%v)", old, err)
+	}
+}
+
+func TestLinkOps(t *testing.T) {
+	id := bytes.Repeat([]byte{7}, 16)
+	some := []uint64{1, 2, 14}
+	empty := []uint64{}
+	for _, f := range []LinkFrame{
+		{Type: LinkCall, Request: 1, ID: id, Data: []byte{1}, Keys: testKeys, Ops: &some},
+		{Type: LinkCall, Request: 2, ID: id, Data: []byte{1}, Keys: testKeys, Ops: &empty},
+		{Type: LinkOpen, Request: 3, Under: id, Keys: testKeys, Ops: &some},
+		{Type: LinkOpen, Request: 4, Under: id, Keys: testKeys, Ops: &empty},
+	} {
+		b, err := EncodeLinkFrame(f)
+		if err != nil {
+			t.Fatalf("encode %+v: %v", f, err)
+		}
+		if keys := keysOfCBOR(t, b); !slices.Contains(keys, 23) {
+			t.Fatalf("expected key 23 in %v", keys)
+		}
+		got, err := DecodeLinkFrame(b)
+		if err != nil {
+			t.Fatalf("decode %+v: %v", f, err)
+		}
+		if got.Ops == nil || *got.Ops == nil || !slices.Equal(*got.Ops, *f.Ops) {
+			t.Fatalf("ops round trip: got %#v, want %#v", got.Ops, f.Ops)
+		}
+	}
+
+	var nilSlice []uint64
+	zero := []uint64{0}
+	dup := []uint64{2, 2}
+	high := []uint64{MaxCommandNumber + 1}
+	for name, f := range map[string]LinkFrame{
+		"call ops without keys": {Type: LinkCall, Request: 1, ID: id, Data: []byte{1}, Ops: &some},
+		"open ops without keys": {Type: LinkOpen, Request: 1, Under: id, Ops: &some},
+		"answer with ops":       {Type: LinkAnswer, Request: 1, Status: 200, Ops: &some},
+		"nil slice":             {Type: LinkCall, Request: 1, ID: id, Data: []byte{1}, Keys: testKeys, Ops: &nilSlice},
+		"op zero":               {Type: LinkCall, Request: 1, ID: id, Data: []byte{1}, Keys: testKeys, Ops: &zero},
+		"duplicate op":          {Type: LinkOpen, Request: 1, Under: id, Keys: testKeys, Ops: &dup},
+		"op out of range":       {Type: LinkOpen, Request: 1, Under: id, Keys: testKeys, Ops: &high},
+	} {
+		if _, err := EncodeLinkFrame(f); err == nil {
+			t.Errorf("%s: encoded", name)
+		}
 	}
 }

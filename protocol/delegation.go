@@ -24,7 +24,7 @@ import (
 // frames stay sealed with the delegated minion's keys.
 //
 // An item's keys 1 to 13 are those of the control link's frames
-// (LinkFrame), for the same things; 11 and 14 (keys, acting) are an
+// (LinkFrame), for the same things; 11, 14 and 23 (keys, acting, ops) are an
 // agentless kind's alone, and never in this item: agentless kinds are not
 // delegated.
 
